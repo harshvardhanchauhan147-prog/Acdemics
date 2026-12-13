@@ -5,7 +5,7 @@ A Telegram bot that delivers study material (notes, PDFs, resources) through pri
 ## How it works
 - **Everyone:** `/start` shows a welcome message. Opening a link also shows the welcome
   message and then sends every file in that link (2-second gap between messages).
-- **Owner only:** `/genlink`, `/mylinks`, `/dellink CODE`, `/download LINK`, `/ban`, `/unban`, `/stats`.
+- **Owner only:** `/genlink`, `/mylinks`, `/dellink CODE`, `/download LINK`, `/ban`, `/unban`, `/stats`, `/users`.
 
 Premium emoji are configured in `emojis.py`. They render when the bot owner has Telegram Premium.
 

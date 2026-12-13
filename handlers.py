@@ -25,12 +25,57 @@ DL_WAIT = set()      # owner ran /download and we are waiting for the link
 LINK_RE = re.compile(r"t\.me/(c/)?([A-Za-z0-9_]+)((?:/\d+)+)")
 
 
+TASKS = set()   # keeps background tasks alive until they finish
+
+
+def spawn(coro):
+    """Runs work in the background so the handler can return immediately."""
+    task = asyncio.create_task(coro)
+    TASKS.add(task)
+
+    def _done(t):
+        TASKS.discard(t)
+        if not t.cancelled() and t.exception():
+            log.warning("background task failed: %s", t.exception())
+
+    task.add_done_callback(_done)
+
+
 def is_owner(uid):
     return uid == config.OWNER_ID
 
 
 def s(n):
     return "" if n == 1 else "s"
+
+
+def full_name(user):
+    name = f"{user.first_name or ''} {user.last_name or ''}".strip()
+    return (name or "User")[:64]
+
+
+def mention(uid, name, linked=True):
+    """Clickable name that opens the user's profile."""
+    if not linked:
+        return html.escape(name)
+    return f'<a href="tg://user?id={uid}">{html.escape(name)}</a>'
+
+
+async def get_hash(client, uid):
+    """Access hash of a user the bot has just talked to (needed for clickable names)."""
+    try:
+        return (await client.resolve_peer(uid)).access_hash
+    except Exception:
+        return None
+
+
+async def reply_with_names(m, build):
+    """Sends text with clickable names; falls back to plain names if Telegram refuses."""
+    try:
+        await m.reply_text(build(True))
+    except Exception as exc:
+        log.warning("clickable names failed, sending plain names: %s", exc)
+        await m.reply_text(build(False))
 
 
 def welcome_text(name, owner):
@@ -53,7 +98,8 @@ def welcome_text(name, owner):
             "/download LINK - Save a post from a restricted channel\n"
             "/ban USER_ID - Ban a user\n"
             "/unban USER_ID - Unban a user\n"
-            "/stats - Users, links and files count"
+            "/stats - Users, links and files count\n"
+            "/users - Latest users (tap a name to open the profile)"
         )
     return text
 
@@ -70,16 +116,21 @@ async def safe(fn, *args, **kwargs):
 # ---------------------------------------------------- /start (public)
 async def start_cmd(client, m):
     uid = m.from_user.id
-    if await db.is_banned(uid):
+    if db.is_banned(uid):
         return
-    first = await db.first_visit(uid)       # True only the very first time
+    name = full_name(m.from_user)
+    ah = await get_hash(client, uid)
     has_link = len(m.command) > 1
     # Plain /start always shows the welcome. A link shows it only on the first visit.
+    first = await db.first_visit(uid, name, ah) if has_link else True
     if first or not has_link:
-        name = (m.from_user.first_name or "there").strip()
-        await m.reply_text(welcome_text(name, is_owner(uid)))
+        await m.reply_text(welcome_text(m.from_user.first_name or "there", is_owner(uid)))
     if has_link:
-        await deliver(client, m, m.command[1])
+        spawn(deliver(client, m, m.command[1]))   # slow part runs in the background
+    elif uid not in db.SEEN:
+        spawn(db.mark_seen(uid, name, ah))        # saved once per user
+    if uid not in db.NAMED and ah is not None:
+        spawn(db.save_name(uid, name, ah))        # older users get their profile saved once
 
 
 async def deliver(client, m, code):
@@ -323,15 +374,41 @@ async def _active(_, __, m):
 async def ban_cmd(client, m):
     if len(m.command) < 2 or not m.command[1].lstrip("-").isdigit():
         return await m.reply_text(f"{em('bell')} Usage: /ban USER_ID")
-    await db.set_ban(int(m.command[1]), True)
-    await m.reply_text(f"{em('ban')} User banned.")
+    uid = int(m.command[1])
+    await db.set_ban(uid, True)
+    name = await db.get_name(uid) or "User"
+    await reply_with_names(
+        m, lambda linked: f"{em('ban')} Banned: {mention(uid, name, linked)} (<code>{uid}</code>)"
+    )
 
 
 async def unban_cmd(client, m):
     if len(m.command) < 2 or not m.command[1].lstrip("-").isdigit():
         return await m.reply_text(f"{em('bell')} Usage: /unban USER_ID")
-    await db.set_ban(int(m.command[1]), False)
-    await m.reply_text(f"{em('check')} User unbanned.")
+    uid = int(m.command[1])
+    await db.set_ban(uid, False)
+    name = await db.get_name(uid) or "User"
+    await reply_with_names(
+        m, lambda linked: f"{em('check')} Unbanned: {mention(uid, name, linked)} (<code>{uid}</code>)"
+    )
+
+
+async def users_cmd(client, m):
+    items = await db.recent_users(30)
+    if not items:
+        return await m.reply_text(f"{em('bell')} No users yet.")
+
+    def build(linked):
+        lines = []
+        for i, doc in enumerate(items, 1):
+            tag = " (banned)" if doc.get("banned") else ""
+            lines.append(
+                f"{i}. {mention(doc['_id'], doc.get('name') or 'User', linked)} - "
+                f"<code>{doc['_id']}</code>{tag}"
+            )
+        return f"{em('folder_open')} <b>Latest users</b>\n\n" + "\n".join(lines)
+
+    await reply_with_names(m, build)
 
 
 async def stats_cmd(client, m):
@@ -359,6 +436,7 @@ def register(bot, user):
     add(MessageHandler(ban_cmd, filters.command("ban") & priv & owner))
     add(MessageHandler(unban_cmd, filters.command("unban") & priv & owner))
     add(MessageHandler(stats_cmd, filters.command("stats") & priv & owner))
+    add(MessageHandler(users_cmd, filters.command("users") & priv & owner))
     add(MessageHandler(collect, priv & filters.create(_active)), group=1)
     add(CallbackQueryHandler(gl_create, filters.regex("^gl_create$")))
     add(CallbackQueryHandler(gl_cancel, filters.regex("^gl_cancel$")))

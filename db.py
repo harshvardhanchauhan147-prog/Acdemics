@@ -9,6 +9,10 @@ import config
 links = None
 users = None
 
+BANNED = set()   # banned user IDs, kept in memory so checks need no database call
+SEEN = set()     # users who already got the welcome message
+NAMED = set()    # users whose name is already saved
+
 
 def init():
     global links, users
@@ -16,6 +20,18 @@ def init():
     database = client[config.DB_NAME]
     links = database["links"]
     users = database["users"]
+
+
+async def load_cache():
+    """Loads banned and already-welcomed users into memory at startup."""
+    async for doc in users.find({"banned": True}, {"_id": 1}):
+        BANNED.add(doc["_id"])
+    async for doc in users.find({"welcomed": True}, {"_id": 1}):
+        SEEN.add(doc["_id"])
+    async for doc in users.find(
+        {"name": {"$exists": True}, "ah": {"$exists": True}}, {"_id": 1}
+    ):
+        NAMED.add(doc["_id"])
 
 
 async def add_user(uid):
@@ -26,26 +42,82 @@ async def add_user(uid):
     )
 
 
-async def first_visit(uid):
+def _profile(name, ah):
+    """Fields saved for a user: name plus the access hash needed for clickable names."""
+    data = {"name": name}
+    if ah is not None:
+        data["ah"] = ah
+    return data
+
+
+async def first_visit(uid, name, ah=None):
     """True only the first time ever that this user is seen (saved in MongoDB)."""
+    if uid in SEEN:
+        return False
     before = await users.find_one_and_update(
         {"_id": uid},
         {
-            "$set": {"welcomed": True},
+            "$set": {"welcomed": True, **_profile(name, ah)},
             "$setOnInsert": {"banned": False, "joined": time.time()},
         },
         upsert=True,
         return_document=ReturnDocument.BEFORE,
     )
+    SEEN.add(uid)
+    if ah is not None:
+        NAMED.add(uid)
     return not (before and before.get("welcomed"))
 
 
-async def is_banned(uid):
-    doc = await users.find_one({"_id": uid})
-    return bool(doc and doc.get("banned"))
+async def mark_seen(uid, name, ah=None):
+    """Saves that the user got the welcome message, plus their profile (background)."""
+    SEEN.add(uid)
+    if ah is not None:
+        NAMED.add(uid)
+    await users.update_one(
+        {"_id": uid},
+        {
+            "$set": {"welcomed": True, **_profile(name, ah)},
+            "$setOnInsert": {"banned": False, "joined": time.time()},
+        },
+        upsert=True,
+    )
+
+
+async def save_name(uid, name, ah=None):
+    """Saves name and access hash once for users stored before names were tracked."""
+    if ah is not None:
+        NAMED.add(uid)
+    await users.update_one({"_id": uid}, {"$set": _profile(name, ah)}, upsert=True)
+
+
+async def peer_hashes():
+    """(id, access_hash, type, username, phone) rows used to restore the bot's peer cache."""
+    rows = []
+    async for doc in users.find({"ah": {"$exists": True}}, {"ah": 1}):
+        rows.append((doc["_id"], doc["ah"], "user", None, None))
+    return rows
+
+
+async def get_name(uid):
+    doc = await users.find_one({"_id": uid}, {"name": 1})
+    return doc.get("name") if doc else None
+
+
+async def recent_users(limit=30):
+    cursor = users.find({}, {"name": 1, "banned": 1}).sort("joined", -1).limit(limit)
+    return await cursor.to_list(length=limit)
+
+
+def is_banned(uid):
+    return uid in BANNED
 
 
 async def set_ban(uid, value):
+    if value:
+        BANNED.add(uid)
+    else:
+        BANNED.discard(uid)
     await users.update_one({"_id": uid}, {"$set": {"banned": value}}, upsert=True)
 
 

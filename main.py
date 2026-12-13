@@ -24,6 +24,7 @@ OWNER_COMMANDS = PUBLIC_COMMANDS + [
     BotCommand("ban", "Ban a user"),
     BotCommand("unban", "Unban a user"),
     BotCommand("stats", "Users, links and files count"),
+    BotCommand("users", "Latest users"),
 ]
 
 
@@ -39,6 +40,7 @@ async def set_menu(bot):
 
 async def main():
     db.init()
+    await db.load_cache()
 
     bot = Client(
         "bot",
@@ -46,6 +48,7 @@ async def main():
         api_hash=config.API_HASH,
         bot_token=config.BOT_TOKEN,
         in_memory=True,
+        workers=64,
         parse_mode=ParseMode.HTML,
     )
     user = Client(
@@ -59,6 +62,12 @@ async def main():
     handlers.register(bot, user)
 
     await bot.start()
+    try:
+        peers = await db.peer_hashes()
+        if peers:
+            await bot.storage.update_peers(peers)   # makes clickable names work after restarts
+    except Exception as e:
+        log.warning("Could not restore user peers: %s", e)
     await user.start()
     await set_menu(bot)
 
