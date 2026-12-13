@@ -12,17 +12,17 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("main")
 
 PUBLIC_COMMANDS = [
-    BotCommand("start", "Bot start karo"),
-    BotCommand("genlink", "Files bhejke link banao"),
-    BotCommand("mylinks", "Meri banayi hui links"),
-    BotCommand("dellink", "Link delete karo"),
+    BotCommand("start", "Start the bot"),
+    BotCommand("genlink", "Create a shareable link"),
+    BotCommand("mylinks", "View my links"),
+    BotCommand("dellink", "Delete a link"),
 ]
 
 OWNER_COMMANDS = PUBLIC_COMMANDS + [
-    BotCommand("download", "Restricted post download karo"),
-    BotCommand("ban", "User ko ban karo"),
-    BotCommand("unban", "User ko unban karo"),
-    BotCommand("stats", "Users, links aur files ka count"),
+    BotCommand("download", "Save a post from a restricted channel"),
+    BotCommand("ban", "Ban a user"),
+    BotCommand("unban", "Unban a user"),
+    BotCommand("stats", "Users, links and files count"),
 ]
 
 
@@ -33,7 +33,7 @@ async def set_menu(bot):
             OWNER_COMMANDS, scope=BotCommandScopeChat(chat_id=config.OWNER_ID)
         )
     except Exception as e:
-        log.warning("Owner menu set nahi hua (owner ne bot start kiya hai?): %s", e)
+        log.warning("Could not set owner menu (has the owner started the bot?): %s", e)
 
 
 async def main():
@@ -62,13 +62,13 @@ async def main():
     try:
         await bot.get_chat(config.STORAGE_CHAT_ID)
     except Exception as e:
-        log.warning("Storage chat resolve nahi hua (bot admin hai?): %s", e)
+        log.warning("Could not resolve storage chat (is the bot an admin there?): %s", e)
 
-    # userbot ke liye channels/groups ka peer cache bharna
+    # Warm up the userbot peer cache for channels and groups
     async for _ in user.get_dialogs():
         pass
 
-    log.info("Bot chal gaya.")
+    log.info("Bot is running.")
     await idle()
     await bot.stop()
     await user.stop()

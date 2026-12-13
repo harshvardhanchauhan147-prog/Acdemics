@@ -1,19 +1,22 @@
 # Telegram File Store Bot
 
-- `/genlink` - koi bhi user files/media bhejke deep link bana sakta hai (max 100 items)
-- Link kholne pe files 2 sec ke gap se aati hain
-- `/mylinks`, `/dellink <code>` - apni links manage karo
-- Owner only: `/download <post link>`, `/ban`, `/unban`, `/stats`
+Turn files, media and messages into a single shareable deep link.
+
+- `/genlink` - anyone can send files/media and get one link (max 100 items)
+- Opening a link delivers the items with a 2-second gap to avoid flood limits
+- `/mylinks`, `/dellink CODE` - manage your own links
+- Owner only: `/download LINK`, `/ban`, `/unban`, `/stats`
 
 ## Setup
-1. my.telegram.org se `API_ID` aur `API_HASH` lo, @BotFather se `BOT_TOKEN`.
-2. Ek private group/channel banao (storage), bot ko usme **admin** banao
-   (post + delete messages rights). Uski ID `STORAGE_CHAT_ID` mein daalo.
-3. Userbot ke liye alag account use karo, `python gen_session.py` chalake
-   `SESSION_STRING` lo. Ye account `/download` wale channel ka member hona chahiye.
-4. MongoDB Atlas (free) ka `MONGO_URI` lo.
-5. `.env.example` ko `.env` banao (local) ya Railway ke Variables mein daalo.
+1. Get `API_ID` and `API_HASH` from my.telegram.org and a `BOT_TOKEN` from @BotFather.
+2. Create a private group/channel for storage and make the bot an **admin**
+   (post + delete messages). Put its ID in `STORAGE_CHAT_ID` (starts with `-100`).
+3. Use a separate account for the userbot. Run `python gen_session.py` once to get
+   the `SESSION_STRING`. That account must be a member of any channel you want to use
+   with `/download`.
+4. Create a free MongoDB Atlas cluster and copy the `MONGO_URI`.
+5. Copy `.env.example` to `.env` (local) or add the same values as Railway Variables.
 
-## Railway
-Repo connect karo, Variables daalo, start command: `python main.py`
-(service worker type chalegi, port ki zarurat nahi).
+## Deploy on Railway
+Connect the repo, add the variables, and set the start command to `python main.py`.
+It runs as a worker, so no port or domain is needed.
