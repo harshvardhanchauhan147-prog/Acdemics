@@ -2,3 +2,4 @@ pyrofork
 tgcrypto
 motor
 python-dotenv
+aiohttp

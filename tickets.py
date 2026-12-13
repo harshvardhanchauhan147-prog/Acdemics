@@ -7,7 +7,6 @@ import time
 from pyrogram import filters
 from pyrogram.errors import InputUserDeactivated, UserIsBlocked
 from pyrogram.handlers import CallbackQueryHandler, MessageHandler
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
 import db
@@ -15,9 +14,10 @@ from common import (
     full_name,
     is_owner,
     mention,
-    reply_with_names,
     s,
     safe,
+    send_buttons,
+    send_names,
     send_with_names,
 )
 from emojis import em
@@ -74,10 +74,10 @@ async def add_draft(client, m):
     draft["ids"].append(m.id)
     if draft["task"]:
         draft["task"].cancel()
-    draft["task"] = asyncio.create_task(draft_status(m, uid))
+    draft["task"] = asyncio.create_task(draft_status(client, m, uid))
 
 
-async def draft_status(m, uid):
+async def draft_status(client, m, uid):
     try:
         await asyncio.sleep(1.2)   # batch messages sent together into one status
     except asyncio.CancelledError:
@@ -90,18 +90,16 @@ async def draft_status(m, uid):
         f"{em('thumb')} <b>{n}</b> message{s(n)} added\n\n"
         "Send more details, or tap <b>Raise Ticket</b> to submit."
     )
-    kb = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("🎫 Raise Ticket", callback_data="sup_raise")],
-            [InlineKeyboardButton("Cancel", callback_data="sup_cancel")],
-        ]
-    )
+    rows = [
+        [{"text": "Raise Ticket", "icon": "bell", "cb": "sup_raise", "style": "success"}],
+        [{"text": "Cancel", "icon": "cross", "cb": "sup_cancel", "style": "danger"}],
+    ]
     if draft["status"]:
         try:
-            await draft["status"].delete()
+            await client.delete_messages(m.chat.id, draft["status"])
         except Exception:
             pass
-    draft["status"] = await m.reply_text(text, reply_markup=kb)
+    draft["status"] = await send_buttons(client, m.chat.id, text, rows)
 
 
 async def sup_cancel(client, q):
@@ -143,13 +141,10 @@ async def sup_raise(client, q):
             "<i>Reply to any message below to answer the student.</i>"
         )
 
-    async def send(text, **kw):
-        return await client.send_message(config.OWNER_ID, text, **kw)
-
-    header = await send_with_names(send, build)
-    db.OPEN[uid] = {"id": tid, "header": header.id}
-    await db.set_header(tid, header.id)
-    await db.add_map(header.id, tid, uid, None)
+    header_id = await send_names(client, config.OWNER_ID, build)
+    db.OPEN[uid] = {"id": tid, "header": header_id}
+    await db.set_header(tid, header_id)
+    await db.add_map(header_id, tid, uid, None)
 
     for mid in draft["ids"]:
         try:
@@ -158,7 +153,7 @@ async def sup_raise(client, q):
                 config.OWNER_ID,
                 uid,
                 mid,
-                reply_to_message_id=header.id,
+                reply_to_message_id=header_id,
             )
             await db.add_map(copied.id, tid, uid, mid)
         except Exception as exc:
@@ -239,16 +234,26 @@ async def ticket_reply(client, m):
         )
 
     name = ticket.get("name") or "User"
-    kb = InlineKeyboardMarkup(
-        [[InlineKeyboardButton("🔒 Close Ticket", callback_data=f"tk_close:{ticket['_id']}")]]
-    )
-    await reply_with_names(
-        m,
+    rows = [
+        [
+            {
+                "text": "Close Ticket",
+                "icon": "check",
+                "cb": f"tk_close:{ticket['_id']}",
+                "style": "success",
+            }
+        ]
+    ]
+
+    async def send(text):
+        return await send_buttons(client, m.chat.id, text, rows)
+
+    await send_with_names(
+        send,
         lambda linked: (
             f"{em('heartcheck')} Reply delivered to {mention(uid, name, linked)}\n"
             f"Ticket #{ticket['_id']}"
         ),
-        reply_markup=kb,
     )
 
 

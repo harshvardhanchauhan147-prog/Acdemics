@@ -8,8 +8,9 @@ from pyrogram.enums import ChatMemberStatus
 from pyrogram.errors import FloodWait, UserNotParticipant
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+import botapi
 import config
-from emojis import em
+from emojis import IDS, em
 
 log = logging.getLogger(__name__)
 
@@ -114,14 +115,81 @@ JOIN_TEXT = (
 )
 
 
-def join_keyboard(code=None):
+def join_rows(code=None):
     done = f"joined:{code}" if code else "joined"
-    return InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("📢 Join Channel", url=config.FORCE_URL)],
-            [InlineKeyboardButton("✅ Done", callback_data=done)],
-        ]
-    )
+    return [
+        [{"text": "Join Channel", "icon": "plane", "url": config.FORCE_URL, "style": "primary"}],
+        [{"text": "Done", "icon": "check", "cb": done, "style": "success"}],
+    ]
+
+
+# ------------------------------------------------- buttons with premium icons
+def _api_markup(rows):
+    """Bot API keyboard: each button can carry a premium emoji icon and a colour style."""
+    out = []
+    for row in rows:
+        line = []
+        for b in row:
+            btn = {"text": b["text"]}
+            if b.get("icon"):
+                btn["icon_custom_emoji_id"] = IDS[b["icon"]][0]
+            if b.get("style"):
+                btn["style"] = b["style"]
+            if "url" in b:
+                btn["url"] = b["url"]
+            else:
+                btn["callback_data"] = b["cb"]
+            line.append(btn)
+        out.append(line)
+    return {"inline_keyboard": out}
+
+
+def _pyro_markup(rows):
+    """Fallback keyboard with normal emoji in front of the text."""
+    out = []
+    for row in rows:
+        line = []
+        for b in row:
+            label = b["text"]
+            if b.get("icon"):
+                label = f"{IDS[b['icon']][1]} {label}"
+            if "url" in b:
+                line.append(InlineKeyboardButton(label, url=b["url"]))
+            else:
+                line.append(InlineKeyboardButton(label, callback_data=b["cb"]))
+        out.append(line)
+    return InlineKeyboardMarkup(out)
+
+
+async def send_buttons(client, chat_id, text, rows=None):
+    """Sends a message (optionally with buttons that show premium emoji). Returns the message id.
+
+    The Bot API also resolves clickable names reliably. If it refuses the premium
+    icons, this falls back to normal emoji buttons."""
+    payload = {
+        "chat_id": chat_id,
+        "text": botapi.to_bot_api_html(text),
+        "parse_mode": "HTML",
+    }
+    if rows:
+        payload["reply_markup"] = _api_markup(rows)
+    try:
+        res = await botapi.call("sendMessage", payload)
+        return res["message_id"]
+    except Exception as exc:
+        log.warning("Bot API send failed, falling back to normal sending: %s", exc)
+        kwargs = {"reply_markup": _pyro_markup(rows)} if rows else {}
+        msg = await client.send_message(chat_id, text, **kwargs)
+        return msg.id
+
+
+async def send_names(client, chat_id, build, rows=None):
+    """Sends text with clickable names (plain names if Telegram refuses the links)."""
+
+    async def send(text):
+        return await send_buttons(client, chat_id, text, rows)
+
+    return await send_with_names(send, build)
 
 
 # ------------------------------------------------------------- welcome
@@ -151,29 +219,28 @@ def welcome_text(first_name, owner):
     return text
 
 
-def welcome_keyboard():
+def welcome_rows():
     links = config.LINKS
-    return InlineKeyboardMarkup(
+    return [
         [
-            [
-                InlineKeyboardButton("⚡ JEE", url=links["jee"]),
-                InlineKeyboardButton("🧬 NEET", url=links["neet"]),
-            ],
-            [
-                InlineKeyboardButton("📘 Class 12", url=links["class12"]),
-                InlineKeyboardButton("✍️ Handwritten Notes", url=links["notes"]),
-            ],
-            [
-                InlineKeyboardButton("💬 Support", callback_data="sup_start"),
-                InlineKeyboardButton("🏠 Main Channel", url=links["main"]),
-            ],
-        ]
-    )
+            {"text": "JEE", "icon": "bolt", "url": links["jee"]},
+            {"text": "NEET", "icon": "heart", "url": links["neet"]},
+        ],
+        [
+            {"text": "Class 12", "icon": "star_o", "url": links["class12"]},
+            {"text": "Handwritten Notes", "icon": "pencil", "url": links["notes"]},
+        ],
+        [
+            {"text": "Support", "icon": "chat", "cb": "sup_start", "style": "primary"},
+            {"text": "Main Channel", "icon": "tg", "url": links["main"]},
+        ],
+    ]
 
 
 async def send_welcome(client, chat_id, first_name):
-    await client.send_message(
+    await send_buttons(
+        client,
         chat_id,
         welcome_text(first_name or "there", is_owner(chat_id)),
-        reply_markup=welcome_keyboard(),
+        welcome_rows(),
     )

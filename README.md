@@ -16,6 +16,11 @@ A Telegram bot for JEE, NEET and Class 12 study material, with force join and a 
   confirmation there is a **Close Ticket** button. After closing, the student's messages are
   ignored until they raise a new ticket.
 
+## Premium emoji on buttons
+Buttons are sent through the Telegram Bot API (`botapi.py`) so they can show premium emoji
+icons and colours. This needs the bot owner to have Telegram Premium. If Telegram refuses,
+the bot automatically falls back to normal emoji buttons. Icons are set in `emojis.py`.
+
 ## Setup
 1. Get `API_ID` and `API_HASH` from my.telegram.org and a `BOT_TOKEN` from @BotFather.
 2. Create a private group/channel for storage and make the bot an **admin**

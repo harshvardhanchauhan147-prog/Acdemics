@@ -21,11 +21,12 @@ from common import (
     get_hash,
     is_member,
     is_owner,
-    join_keyboard,
+    join_rows,
     mention,
-    reply_with_names,
     s,
     safe,
+    send_buttons,
+    send_names,
     send_welcome,
     spawn,
 )
@@ -53,7 +54,7 @@ async def start_cmd(client, m):
     first = await db.first_visit(uid, name, ah) if code else True
 
     if not await is_member(client, uid):
-        await m.reply_text(JOIN_TEXT, reply_markup=join_keyboard(code))
+        await send_buttons(client, m.chat.id, JOIN_TEXT, join_rows(code))
     else:
         if first or not code:
             await send_welcome(client, m.chat.id, m.from_user.first_name)
@@ -157,10 +158,10 @@ async def add_item(client, m):
 
     if sess["task"]:
         sess["task"].cancel()
-    sess["task"] = asyncio.create_task(update_status(m, uid))
+    sess["task"] = asyncio.create_task(update_status(client, m, uid))
 
 
-async def update_status(m, uid):
+async def update_status(client, m, uid):
     try:
         await asyncio.sleep(1.2)  # batch items sent together into one status
     except asyncio.CancelledError:
@@ -173,18 +174,16 @@ async def update_status(m, uid):
         f"{em('thumb')} <b>{n}</b> item{s(n)} received (max {config.MAX_ITEMS})\n\n"
         "Send more to add them, or tap <b>Create Link</b> below."
     )
-    kb = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("Create Link", callback_data="gl_create")],
-            [InlineKeyboardButton("Cancel", callback_data="gl_cancel")],
-        ]
-    )
+    rows = [
+        [{"text": "Create Link", "icon": "link", "cb": "gl_create", "style": "success"}],
+        [{"text": "Cancel", "icon": "cross", "cb": "gl_cancel", "style": "danger"}],
+    ]
     if sess["status"]:
         try:
-            await sess["status"].delete()
+            await client.delete_messages(m.chat.id, sess["status"])
         except Exception:
             pass
-    sess["status"] = await m.reply_text(text, reply_markup=kb)
+    sess["status"] = await send_buttons(client, m.chat.id, text, rows)
 
 
 async def gl_create(client, q):
@@ -338,8 +337,10 @@ async def ban_cmd(client, m):
     uid = int(m.command[1])
     await db.set_ban(uid, True)
     name = await db.get_name(uid) or "User"
-    await reply_with_names(
-        m, lambda linked: f"{em('ban')} Banned: {mention(uid, name, linked)} (<code>{uid}</code>)"
+    await send_names(
+        client,
+        m.chat.id,
+        lambda linked: f"{em('ban')} Banned: {mention(uid, name, linked)} (<code>{uid}</code>)",
     )
 
 
@@ -349,8 +350,10 @@ async def unban_cmd(client, m):
     uid = int(m.command[1])
     await db.set_ban(uid, False)
     name = await db.get_name(uid) or "User"
-    await reply_with_names(
-        m, lambda linked: f"{em('check')} Unbanned: {mention(uid, name, linked)} (<code>{uid}</code>)"
+    await send_names(
+        client,
+        m.chat.id,
+        lambda linked: f"{em('check')} Unbanned: {mention(uid, name, linked)} (<code>{uid}</code>)",
     )
 
 
@@ -369,7 +372,7 @@ async def users_cmd(client, m):
             )
         return f"{em('folder_open')} <b>Latest users</b>\n\n" + "\n".join(lines)
 
-    await reply_with_names(m, build)
+    await send_names(client, m.chat.id, build)
 
 
 async def stats_cmd(client, m):
