@@ -14,103 +14,30 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
 import db
+from common import (
+    JOIN_TEXT,
+    MEMBER_CACHE,
+    full_name,
+    get_hash,
+    is_member,
+    is_owner,
+    join_keyboard,
+    mention,
+    reply_with_names,
+    s,
+    safe,
+    send_welcome,
+    spawn,
+)
 from emojis import em
 
 log = logging.getLogger(__name__)
 
-USER = None          # userbot client (set in register())
+USER = None          # userbot client (None when it could not start)
 GEN = {}             # owner's active /genlink session
 DL_WAIT = set()      # owner ran /download and we are waiting for the link
 
 LINK_RE = re.compile(r"t\.me/(c/)?([A-Za-z0-9_]+)((?:/\d+)+)")
-
-
-TASKS = set()   # keeps background tasks alive until they finish
-
-
-def spawn(coro):
-    """Runs work in the background so the handler can return immediately."""
-    task = asyncio.create_task(coro)
-    TASKS.add(task)
-
-    def _done(t):
-        TASKS.discard(t)
-        if not t.cancelled() and t.exception():
-            log.warning("background task failed: %s", t.exception())
-
-    task.add_done_callback(_done)
-
-
-def is_owner(uid):
-    return uid == config.OWNER_ID
-
-
-def s(n):
-    return "" if n == 1 else "s"
-
-
-def full_name(user):
-    name = f"{user.first_name or ''} {user.last_name or ''}".strip()
-    return (name or "User")[:64]
-
-
-def mention(uid, name, linked=True):
-    """Clickable name that opens the user's profile."""
-    if not linked:
-        return html.escape(name)
-    return f'<a href="tg://user?id={uid}">{html.escape(name)}</a>'
-
-
-async def get_hash(client, uid):
-    """Access hash of a user the bot has just talked to (needed for clickable names)."""
-    try:
-        return (await client.resolve_peer(uid)).access_hash
-    except Exception:
-        return None
-
-
-async def reply_with_names(m, build):
-    """Sends text with clickable names; falls back to plain names if Telegram refuses."""
-    try:
-        await m.reply_text(build(True))
-    except Exception as exc:
-        log.warning("clickable names failed, sending plain names: %s", exc)
-        await m.reply_text(build(False))
-
-
-def welcome_text(name, owner):
-    text = (
-        f"{em('badge')} <b>Welcome, {html.escape(name)}!</b>\n\n"
-        "Your study material, delivered instantly.\n"
-        "Notes, PDFs and resources are shared here through private links.\n\n"
-        "<b>How it works</b>\n"
-        f"{em('link')} Open the link you received\n"
-        f"{em('plane')} The bot sends every file straight to this chat\n"
-        f"{em('check')} Save it and study at your own pace\n\n"
-        f"{em('bow')} <i>Keep the link handy. You can reopen it anytime you need the files.</i>"
-    )
-    if owner:
-        text += (
-            f"\n\n{em('star')} <b>Admin panel</b>\n"
-            "/genlink - Create a new link\n"
-            "/mylinks - View your links\n"
-            "/dellink CODE - Delete a link\n"
-            "/download LINK - Save a post from a restricted channel\n"
-            "/ban USER_ID - Ban a user\n"
-            "/unban USER_ID - Unban a user\n"
-            "/stats - Users, links and files count\n"
-            "/users - Latest users (tap a name to open the profile)"
-        )
-    return text
-
-
-async def safe(fn, *args, **kwargs):
-    """Retries automatically when Telegram asks us to wait (FloodWait)."""
-    while True:
-        try:
-            return await fn(*args, **kwargs)
-        except FloodWait as exc:
-            await asyncio.sleep(exc.value + 1)
 
 
 # ---------------------------------------------------- /start (public)
@@ -120,32 +47,61 @@ async def start_cmd(client, m):
         return
     name = full_name(m.from_user)
     ah = await get_hash(client, uid)
-    has_link = len(m.command) > 1
-    # Plain /start always shows the welcome. A link shows it only on the first visit.
-    first = await db.first_visit(uid, name, ah) if has_link else True
-    if first or not has_link:
-        await m.reply_text(welcome_text(m.from_user.first_name or "there", is_owner(uid)))
-    if has_link:
-        spawn(deliver(client, m, m.command[1]))   # slow part runs in the background
-    elif uid not in db.SEEN:
-        spawn(db.mark_seen(uid, name, ah))        # saved once per user
+    code = m.command[1] if len(m.command) > 1 else None
+
+    # A link shows the welcome only on the first visit; plain /start always does.
+    first = await db.first_visit(uid, name, ah) if code else True
+
+    if not await is_member(client, uid):
+        await m.reply_text(JOIN_TEXT, reply_markup=join_keyboard(code))
+    else:
+        if first or not code:
+            await send_welcome(client, m.chat.id, m.from_user.first_name)
+        if code:
+            spawn(deliver(client, m.chat.id, code))   # slow part runs in the background
+
+    if not code and uid not in db.SEEN:
+        spawn(db.mark_seen(uid, name, ah))            # saved once per user
     if uid not in db.NAMED and ah is not None:
-        spawn(db.save_name(uid, name, ah))        # older users get their profile saved once
+        spawn(db.save_name(uid, name, ah))            # older users get their profile saved once
 
 
-async def deliver(client, m, code):
+async def joined_cb(client, q):
+    uid = q.from_user.id
+    if db.is_banned(uid):
+        return await q.answer()
+    MEMBER_CACHE.pop(uid, None)
+    if not await is_member(client, uid):
+        return await q.answer(
+            "You haven't joined the channel yet. Please join it and tap Done again.",
+            show_alert=True,
+        )
+    await q.answer()
+    try:
+        await q.message.delete()
+    except Exception:
+        pass
+    code = q.data.split(":", 1)[1] if ":" in q.data else None
+    await send_welcome(client, uid, q.from_user.first_name)
+    if code:
+        spawn(deliver(client, uid, code))
+
+
+async def deliver(client, chat_id, code):
     doc = await db.get_link(code)
     if not doc:
-        return await m.reply_text(
-            f"{em('warn')} This link is invalid or no longer available."
+        return await client.send_message(
+            chat_id, f"{em('warn')} This link is invalid or no longer available."
         )
     total = len(doc["ids"])
-    await m.reply_text(f"{em('folder')} Sending your files ({total} item{s(total)})...")
+    await client.send_message(
+        chat_id, f"{em('folder')} Sending your files ({total} item{s(total)})..."
+    )
     for mid in doc["ids"]:
         try:
             await safe(
                 client.copy_message,
-                m.chat.id,
+                chat_id,
                 config.STORAGE_CHAT_ID,
                 mid,
                 protect_content=config.PROTECT_CONTENT,
@@ -294,6 +250,11 @@ async def dellink_cmd(client, m):
 
 # ------------------------------------------------ /download (owner only)
 async def download_cmd(client, m):
+    if USER is None:
+        return await m.reply_text(
+            f"{em('warn')} The userbot is not running, so /download is unavailable. "
+            "Check the SESSION_STRING and restart the bot."
+        )
     GEN.pop(m.from_user.id, None)
     if len(m.command) > 1:
         return await run_download(client, m, m.command[1])
@@ -352,7 +313,7 @@ async def send_to_target(src, folder):
     await safe(USER.send_document, tgt, path, caption=caption)
 
 
-# ------------------------------------------------------------- collector
+# ------------------------------------------------ owner collector
 async def collect(client, m):
     uid = m.from_user.id
     if uid in GEN:
@@ -428,6 +389,7 @@ def register(bot, user):
     add = bot.add_handler
     # public
     add(MessageHandler(start_cmd, filters.command("start") & priv))
+    add(CallbackQueryHandler(joined_cb, filters.regex(r"^joined(:.+)?$")))
     # everything below is owner only
     add(MessageHandler(genlink_cmd, filters.command("genlink") & priv & owner))
     add(MessageHandler(mylinks_cmd, filters.command("mylinks") & priv & owner))

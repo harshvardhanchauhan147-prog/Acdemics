@@ -8,10 +8,14 @@ import config
 
 links = None
 users = None
+tickets = None
+tmap = None
+counters = None
 
 BANNED = set()   # banned user IDs, kept in memory so checks need no database call
 SEEN = set()     # users who already got the welcome message
 NAMED = set()    # users whose name is already saved
+OPEN = {}        # user id -> {"id": ticket id, "header": owner message id}
 
 
 def init():
@@ -20,6 +24,10 @@ def init():
     database = client[config.DB_NAME]
     links = database["links"]
     users = database["users"]
+    global tickets, tmap, counters
+    tickets = database["tickets"]
+    tmap = database["ticket_msgs"]
+    counters = database["counters"]
 
 
 async def load_cache():
@@ -32,6 +40,8 @@ async def load_cache():
         {"name": {"$exists": True}, "ah": {"$exists": True}}, {"_id": 1}
     ):
         NAMED.add(doc["_id"])
+    async for doc in tickets.find({"status": "open"}):
+        OPEN[doc["uid"]] = {"id": doc["_id"], "header": doc.get("header")}
 
 
 async def add_user(uid):
@@ -156,3 +166,47 @@ async def stats():
     ).to_list(length=1)
     total_files = agg[0]["n"] if agg else 0
     return total_users, total_links, total_files
+
+
+# ------------------------------------------------------------- tickets
+async def create_ticket(uid, name):
+    doc = await counters.find_one_and_update(
+        {"_id": "ticket"},
+        {"$inc": {"n": 1}},
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    tid = 1000 + doc["n"]
+    await tickets.insert_one(
+        {"_id": tid, "uid": uid, "name": name, "status": "open", "created": time.time()}
+    )
+    return tid
+
+
+async def set_header(tid, owner_mid):
+    await tickets.update_one({"_id": tid}, {"$set": {"header": owner_mid}})
+
+
+async def get_ticket(tid):
+    return await tickets.find_one({"_id": tid})
+
+
+async def close_ticket(tid):
+    """Closes the ticket and drops its message map to keep the database small."""
+    await tickets.update_one(
+        {"_id": tid}, {"$set": {"status": "closed", "closed": time.time()}}
+    )
+    await tmap.delete_many({"ticket": tid})
+
+
+async def add_map(owner_mid, tid, uid, user_mid):
+    """Remembers which student message a message in the owner's chat belongs to."""
+    await tmap.update_one(
+        {"_id": owner_mid},
+        {"$set": {"ticket": tid, "uid": uid, "umid": user_mid}},
+        upsert=True,
+    )
+
+
+async def get_map(owner_mid):
+    return await tmap.find_one({"_id": owner_mid})

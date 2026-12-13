@@ -1,24 +1,32 @@
 # Study Material Bot
 
-A Telegram bot that delivers study material (notes, PDFs, resources) through private deep links.
+A Telegram bot for JEE, NEET and Class 12 study material, with force join and a support ticket system.
 
-## How it works
-- **Everyone:** `/start` shows a welcome message. Opening a link also shows the welcome
-  message and then sends every file in that link (2-second gap between messages).
-- **Owner only:** `/genlink`, `/mylinks`, `/dellink CODE`, `/download LINK`, `/ban`, `/unban`, `/stats`, `/users`.
+## What students see
+- `/start` or a shared link: students must be members of the force-join channel
+  (`FORCE_CHANNEL`). They tap **Join Channel**, then **Done**.
+- After that: a welcome message with buttons (JEE, NEET, Class 12, Handwritten Notes,
+  Support, Main Channel). Opening a link sends every file in it, 2 seconds apart.
+- **Support:** the student writes one or more messages (any media), taps **Raise Ticket**,
+  and the owner receives them with user ID, username and a clickable name.
 
-Premium emoji are configured in `emojis.py`. They render when the bot owner has Telegram Premium.
+## What the owner can do
+- `/genlink`, `/mylinks`, `/dellink CODE`, `/download LINK`, `/ban`, `/unban`, `/stats`, `/users`
+- Reply to any ticket message to answer that exact message (no forwarding). Under the
+  confirmation there is a **Close Ticket** button. After closing, the student's messages are
+  ignored until they raise a new ticket.
 
 ## Setup
 1. Get `API_ID` and `API_HASH` from my.telegram.org and a `BOT_TOKEN` from @BotFather.
 2. Create a private group/channel for storage and make the bot an **admin**
    (post + delete messages). Put its ID in `STORAGE_CHAT_ID` (starts with `-100`).
-3. Use a separate account for the userbot. Run `python gen_session.py` once to get
-   the `SESSION_STRING`. That account must be a member of any channel you want to use
-   with `/download`.
-4. Create a free MongoDB Atlas cluster and copy the `MONGO_URI`.
-5. Copy `.env.example` to `.env` (local) or add the same values as Railway Variables.
+3. Make the bot an **admin of the force-join channel** (needed to check membership).
+4. Use a separate account for the userbot. Run `python gen_session.py` once to get the
+   `SESSION_STRING`. If the userbot cannot start, the bot still runs and only `/download` is off.
+5. Create a free MongoDB Atlas cluster and copy the `MONGO_URI`.
+6. Copy `.env.example` to `.env` (local) or add the same values as Railway Variables.
+   Set `JEE_URL`, `NEET_URL`, `CLASS12_URL`, `NOTES_URL`, `MAIN_URL` for the welcome buttons.
 
 ## Deploy on Railway
 Connect the repo, add the variables, and set the start command to `python main.py`.
-It runs as a worker, so no port or domain is needed.
+It runs as a worker. Run only **one** instance with the same `SESSION_STRING` and `BOT_TOKEN`.
