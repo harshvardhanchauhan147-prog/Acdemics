@@ -1,4 +1,5 @@
 import asyncio
+import html
 import logging
 import os
 import re
@@ -13,48 +14,48 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
 import db
+from emojis import em
 
 log = logging.getLogger(__name__)
 
 USER = None          # userbot client (set in register())
-GEN = {}             # user_id -> active /genlink session
+GEN = {}             # owner's active /genlink session
 DL_WAIT = set()      # owner ran /download and we are waiting for the link
 
 LINK_RE = re.compile(r"t\.me/(c/)?([A-Za-z0-9_]+)((?:/\d+)+)")
-
-WELCOME = (
-    "👋 **Welcome, {name}!**\n\n"
-    "I turn your files into a single shareable link.\n"
-    "Send me photos, videos, documents, stickers or text, and I'll give you "
-    "one link. Anyone who opens it receives everything right here in this chat.\n\n"
-    "✨ **How it works**\n"
-    "1️⃣ Send /genlink\n"
-    "2️⃣ Send up to {max_items} items\n"
-    "3️⃣ Tap **Create Link** and share it\n\n"
-    "📋 **Commands**\n"
-    "/genlink - Create a new link\n"
-    "/mylinks - View your links\n"
-    "/dellink CODE - Delete one of your links"
-)
-
-OWNER_HELP = (
-    "\n\n🔐 **Owner commands**\n"
-    "/download LINK - Save a post from a restricted channel\n"
-    "/ban USER_ID - Ban a user\n"
-    "/unban USER_ID - Unban a user\n"
-    "/stats - Users, links and files count"
-)
 
 
 def is_owner(uid):
     return uid == config.OWNER_ID
 
 
-def clean_name(user):
-    name = (user.first_name or "there").strip()
-    for ch in "*_`[]<>":
-        name = name.replace(ch, "")
-    return name or "there"
+def s(n):
+    return "" if n == 1 else "s"
+
+
+def welcome_text(name, owner):
+    text = (
+        f"{em('badge')} <b>Welcome, {html.escape(name)}!</b>\n\n"
+        "Your study material, delivered instantly.\n"
+        "Notes, PDFs and resources are shared here through private links.\n\n"
+        "<b>How it works</b>\n"
+        f"{em('link')} Open the link you received\n"
+        f"{em('plane')} The bot sends every file straight to this chat\n"
+        f"{em('check')} Save it and study at your own pace\n\n"
+        f"{em('bow')} <i>Keep the link handy. You can reopen it anytime you need the files.</i>"
+    )
+    if owner:
+        text += (
+            f"\n\n{em('star')} <b>Admin panel</b>\n"
+            "/genlink - Create a new link\n"
+            "/mylinks - View your links\n"
+            "/dellink CODE - Delete a link\n"
+            "/download LINK - Save a post from a restricted channel\n"
+            "/ban USER_ID - Ban a user\n"
+            "/unban USER_ID - Unban a user\n"
+            "/stats - Users, links and files count"
+        )
+    return text
 
 
 async def safe(fn, *args, **kwargs):
@@ -62,30 +63,33 @@ async def safe(fn, *args, **kwargs):
     while True:
         try:
             return await fn(*args, **kwargs)
-        except FloodWait as e:
-            await asyncio.sleep(e.value + 1)
+        except FloodWait as exc:
+            await asyncio.sleep(exc.value + 1)
 
 
-# ---------------------------------------------------------------- /start
+# ---------------------------------------------------- /start (public)
 async def start_cmd(client, m):
     uid = m.from_user.id
-    await db.add_user(uid)
     if await db.is_banned(uid):
         return
-    if len(m.command) > 1:
-        return await deliver(client, m, m.command[1])
-    text = WELCOME.format(name=clean_name(m.from_user), max_items=config.MAX_ITEMS)
-    if is_owner(uid):
-        text += OWNER_HELP
-    await m.reply_text(text)
+    first = await db.first_visit(uid)       # True only the very first time
+    has_link = len(m.command) > 1
+    # Plain /start always shows the welcome. A link shows it only on the first visit.
+    if first or not has_link:
+        name = (m.from_user.first_name or "there").strip()
+        await m.reply_text(welcome_text(name, is_owner(uid)))
+    if has_link:
+        await deliver(client, m, m.command[1])
 
 
 async def deliver(client, m, code):
     doc = await db.get_link(code)
     if not doc:
-        return await m.reply_text("❌ This link is invalid or has been deleted.")
+        return await m.reply_text(
+            f"{em('warn')} This link is invalid or no longer available."
+        )
     total = len(doc["ids"])
-    await m.reply_text(f"📦 Sending {total} item{'s' if total != 1 else ''}...")
+    await m.reply_text(f"{em('folder')} Sending your files ({total} item{s(total)})...")
     for mid in doc["ids"]:
         try:
             await safe(
@@ -97,59 +101,56 @@ async def deliver(client, m, code):
             )
         except (UserIsBlocked, InputUserDeactivated):
             return
-        except Exception as e:
-            log.warning("copy failed %s: %s", mid, e)
+        except Exception as exc:
+            log.warning("copy failed %s: %s", mid, exc)
         await asyncio.sleep(config.SEND_DELAY)
 
 
-# -------------------------------------------------------------- /genlink
+# ------------------------------------------------ /genlink (owner only)
 async def genlink_cmd(client, m):
     uid = m.from_user.id
-    await db.add_user(uid)
-    if await db.is_banned(uid):
-        return
-    if not is_owner(uid):
-        if await db.links_today(uid) >= config.DAILY_LINK_LIMIT:
-            return await m.reply_text(
-                "⚠️ You've reached today's link limit. Please try again tomorrow."
-            )
     DL_WAIT.discard(uid)
     old = GEN.pop(uid, None)
     if old and old["task"]:
         old["task"].cancel()
     GEN[uid] = {"ids": [], "status": None, "task": None, "last": time.time()}
     await m.reply_text(
-        "📤 **Send me what you want to share.**\n\n"
-        "Files, photos, videos, stickers, text - anything works.\n"
-        f"You can add up to {config.MAX_ITEMS} items per link.\n\n"
-        "When you're done, tap **Create Link**."
+        f"{em('link2')} <b>Send me what you want to share.</b>\n\n"
+        "Files, photos, videos, stickers, text, anything works.\n"
+        f"Up to {config.MAX_ITEMS} items per link.\n\n"
+        "When you are done, tap <b>Create Link</b>."
     )
 
 
 async def add_item(client, m):
     uid = m.from_user.id
-    s = GEN[uid]
-    if time.time() - s["last"] > config.SESSION_TIMEOUT:
+    sess = GEN[uid]
+    if time.time() - sess["last"] > config.SESSION_TIMEOUT:
         GEN.pop(uid, None)
-        return await m.reply_text("⏳ Your session expired. Send /genlink to start again.")
-    s["last"] = time.time()
-
-    if len(s["ids"]) >= config.MAX_ITEMS:
         return await m.reply_text(
-            f"⚠️ Limit reached ({config.MAX_ITEMS} items). Tap **Create Link** to continue."
+            f"{em('clock')} Your session expired. Send /genlink to start again."
+        )
+    sess["last"] = time.time()
+
+    if len(sess["ids"]) >= config.MAX_ITEMS:
+        return await m.reply_text(
+            f"{em('bell')} Limit reached ({config.MAX_ITEMS} items). "
+            "Tap <b>Create Link</b> to continue."
         )
     try:
         copied = await safe(
             client.copy_message, config.STORAGE_CHAT_ID, m.chat.id, m.id
         )
-    except Exception as e:
-        log.warning("store failed: %s", e)
-        return await m.reply_text("❌ I couldn't save that item. Please send it again.")
-    s["ids"].append(copied.id)
+    except Exception as exc:
+        log.warning("store failed: %s", exc)
+        return await m.reply_text(
+            f"{em('warn')} I couldn't save that item. Please send it again."
+        )
+    sess["ids"].append(copied.id)
 
-    if s["task"]:
-        s["task"].cancel()
-    s["task"] = asyncio.create_task(update_status(m, uid))
+    if sess["task"]:
+        sess["task"].cancel()
+    sess["task"] = asyncio.create_task(update_status(m, uid))
 
 
 async def update_status(m, uid):
@@ -157,117 +158,119 @@ async def update_status(m, uid):
         await asyncio.sleep(1.2)  # batch items sent together into one status
     except asyncio.CancelledError:
         return
-    s = GEN.get(uid)
-    if not s:
+    sess = GEN.get(uid)
+    if not sess:
         return
-    n = len(s["ids"])
+    n = len(sess["ids"])
     text = (
-        f"✅ **{n}** item{'s' if n != 1 else ''} received (max {config.MAX_ITEMS})\n\n"
-        "Send more to add them, or tap **Create Link** below."
+        f"{em('thumb')} <b>{n}</b> item{s(n)} received (max {config.MAX_ITEMS})\n\n"
+        "Send more to add them, or tap <b>Create Link</b> below."
     )
     kb = InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton("🔗 Create Link", callback_data="gl_create")],
-            [InlineKeyboardButton("❌ Cancel", callback_data="gl_cancel")],
+            [InlineKeyboardButton("Create Link", callback_data="gl_create")],
+            [InlineKeyboardButton("Cancel", callback_data="gl_cancel")],
         ]
     )
-    if s["status"]:
+    if sess["status"]:
         try:
-            await s["status"].delete()
+            await sess["status"].delete()
         except Exception:
             pass
-    s["status"] = await m.reply_text(text, reply_markup=kb)
+    sess["status"] = await m.reply_text(text, reply_markup=kb)
 
 
 async def gl_create(client, q):
     uid = q.from_user.id
-    s = GEN.get(uid)
-    if not s or not s["ids"]:
+    if not is_owner(uid):
+        return await q.answer("Not allowed.", show_alert=True)
+    sess = GEN.get(uid)
+    if not sess or not sess["ids"]:
         return await q.answer("Send something first.", show_alert=True)
-    if s["task"]:
-        s["task"].cancel()
-    code = await db.create_link(uid, s["ids"])
-    n = len(s["ids"])
+    if sess["task"]:
+        sess["task"].cancel()
+    code = await db.create_link(uid, sess["ids"])
+    n = len(sess["ids"])
     GEN.pop(uid, None)
     me = await client.get_me()
     await q.message.edit_text(
-        f"🎉 **Your link is ready!** ({n} item{'s' if n != 1 else ''})\n\n"
+        f"{em('kitty_heart')} <b>Your link is ready!</b> ({n} item{s(n)})\n\n"
         f"https://t.me/{me.username}?start={code}"
     )
 
 
 async def gl_cancel(client, q):
-    s = GEN.pop(q.from_user.id, None)
-    if s and s["task"]:
-        s["task"].cancel()
-    await q.message.edit_text("🚫 Cancelled.")
+    if not is_owner(q.from_user.id):
+        return await q.answer("Not allowed.", show_alert=True)
+    sess = GEN.pop(q.from_user.id, None)
+    if sess and sess["task"]:
+        sess["task"].cancel()
+    await q.message.edit_text(f"{em('cross')} Cancelled.")
 
 
-# ------------------------------------------------- mylinks / dellink
+# -------------------------------------- /mylinks, /dellink (owner only)
 async def mylinks_cmd(client, m):
-    uid = m.from_user.id
-    if await db.is_banned(uid):
-        return
-    items = await db.user_links(uid)
+    items = await db.user_links(m.from_user.id)
     if not items:
-        return await m.reply_text("You haven't created any links yet. Try /genlink.")
+        return await m.reply_text(
+            f"{em('bell')} No links yet. Create one with /genlink."
+        )
     me = await client.get_me()
     lines = [
-        f"{i}. {len(d['ids'])} item{'s' if len(d['ids']) != 1 else ''}\n"
+        f"{i}. {len(d['ids'])} item{s(len(d['ids']))}\n"
         f"https://t.me/{me.username}?start={d['_id']}"
         for i, d in enumerate(items, 1)
     ]
-    await m.reply_text("🔗 **Your links**\n\n" + "\n\n".join(lines))
+    await m.reply_text(f"{em('star')} <b>Your links</b>\n\n" + "\n\n".join(lines))
 
 
 async def dellink_cmd(client, m):
-    uid = m.from_user.id
-    if await db.is_banned(uid):
-        return
     if len(m.command) < 2:
-        return await m.reply_text("Usage: /dellink CODE (or the full link)")
+        return await m.reply_text(
+            f"{em('bell')} Usage: /dellink CODE (or the full link)"
+        )
     code = m.command[1].split("start=")[-1]
     doc = await db.get_link(code)
     if not doc:
-        return await m.reply_text("❌ Link not found.")
-    if doc["owner"] != uid and not is_owner(uid):
-        return await m.reply_text("⛔ This link doesn't belong to you.")
+        return await m.reply_text(f"{em('warn')} Link not found.")
     await db.delete_link(code)
     try:
         await client.delete_messages(config.STORAGE_CHAT_ID, doc["ids"])
-    except Exception as e:
-        log.warning("storage delete failed: %s", e)
-    await m.reply_text("🗑 Link deleted.")
+    except Exception as exc:
+        log.warning("storage delete failed: %s", exc)
+    await m.reply_text(f"{em('trash')} Link deleted.")
 
 
-# ------------------------------------------------------- owner: download
+# ------------------------------------------------ /download (owner only)
 async def download_cmd(client, m):
     GEN.pop(m.from_user.id, None)
     if len(m.command) > 1:
         return await run_download(client, m, m.command[1])
     DL_WAIT.add(m.from_user.id)
-    await m.reply_text("📥 Send me the post link (a t.me/... link).")
+    await m.reply_text(f"{em('folder_open')} Send me the post link (a t.me/... link).")
 
 
 async def run_download(client, m, text):
     mt = LINK_RE.search(text)
     if not mt:
-        return await m.reply_text("❌ I couldn't read that link. Send a t.me/... post link.")
+        return await m.reply_text(
+            f"{em('warn')} I couldn't read that link. Send a t.me/... post link."
+        )
     is_private, name, tail = mt.group(1), mt.group(2), mt.group(3)
     msg_id = int(tail.strip("/").split("/")[-1])
     chat = int("-100" + name) if is_private else name
 
-    status = await m.reply_text("⏬ Downloading...")
+    status = await m.reply_text(f"{em('clock')} Downloading...")
     folder = os.path.join(config.DOWNLOAD_DIR, uuid.uuid4().hex) + os.sep
     try:
         src = await safe(USER.get_messages, chat, msg_id)
         if not src or src.empty:
             raise ValueError("Message not found. Is the userbot account a member of that chat?")
         await send_to_target(src, folder)
-        await status.edit_text("✅ Done! Check your Saved Messages.")
-    except Exception as e:
+        await status.edit_text(f"{em('heartcheck')} Done! Check your Saved Messages.")
+    except Exception as exc:
         log.exception("download failed")
-        await status.edit_text(f"❌ Failed: {e}")
+        await status.edit_text(f"{em('warn')} Failed: {html.escape(str(exc))}")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -301,41 +304,41 @@ async def send_to_target(src, folder):
 # ------------------------------------------------------------- collector
 async def collect(client, m):
     uid = m.from_user.id
-    if await db.is_banned(uid):
-        return
     if uid in GEN:
         return await add_item(client, m)
-    if is_owner(uid) and uid in DL_WAIT:
+    if uid in DL_WAIT:
         DL_WAIT.discard(uid)
         return await run_download(client, m, m.text or "")
 
 
 async def _active(_, __, m):
-    if not m.from_user or m.service:
+    if not m.from_user or m.service or not is_owner(m.from_user.id):
         return False
     if m.text and m.text.startswith("/"):
         return False
     return m.from_user.id in GEN or m.from_user.id in DL_WAIT
 
 
-# ------------------------------------------------------------ owner admin
+# --------------------------------------------------- admin (owner only)
 async def ban_cmd(client, m):
     if len(m.command) < 2 or not m.command[1].lstrip("-").isdigit():
-        return await m.reply_text("Usage: /ban USER_ID")
+        return await m.reply_text(f"{em('bell')} Usage: /ban USER_ID")
     await db.set_ban(int(m.command[1]), True)
-    await m.reply_text("🚫 User banned.")
+    await m.reply_text(f"{em('ban')} User banned.")
 
 
 async def unban_cmd(client, m):
     if len(m.command) < 2 or not m.command[1].lstrip("-").isdigit():
-        return await m.reply_text("Usage: /unban USER_ID")
+        return await m.reply_text(f"{em('bell')} Usage: /unban USER_ID")
     await db.set_ban(int(m.command[1]), False)
-    await m.reply_text("✅ User unbanned.")
+    await m.reply_text(f"{em('check')} User unbanned.")
 
 
 async def stats_cmd(client, m):
     u, l, f = await db.stats()
-    await m.reply_text(f"📊 **Stats**\n\nUsers: {u}\nLinks: {l}\nFiles: {f}")
+    await m.reply_text(
+        f"{em('pie')} <b>Stats</b>\n\nUsers: {u}\nLinks: {l}\nFiles: {f}"
+    )
 
 
 # --------------------------------------------------------------- register
@@ -346,10 +349,12 @@ def register(bot, user):
     owner = filters.user(config.OWNER_ID)
 
     add = bot.add_handler
+    # public
     add(MessageHandler(start_cmd, filters.command("start") & priv))
-    add(MessageHandler(genlink_cmd, filters.command("genlink") & priv))
-    add(MessageHandler(mylinks_cmd, filters.command("mylinks") & priv))
-    add(MessageHandler(dellink_cmd, filters.command("dellink") & priv))
+    # everything below is owner only
+    add(MessageHandler(genlink_cmd, filters.command("genlink") & priv & owner))
+    add(MessageHandler(mylinks_cmd, filters.command("mylinks") & priv & owner))
+    add(MessageHandler(dellink_cmd, filters.command("dellink") & priv & owner))
     add(MessageHandler(download_cmd, filters.command("download") & priv & owner))
     add(MessageHandler(ban_cmd, filters.command("ban") & priv & owner))
     add(MessageHandler(unban_cmd, filters.command("unban") & priv & owner))

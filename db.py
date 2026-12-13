@@ -2,6 +2,7 @@ import secrets
 import time
 
 from motor.motor_asyncio import AsyncIOMotorClient
+from pymongo import ReturnDocument
 
 import config
 
@@ -23,6 +24,20 @@ async def add_user(uid):
         {"$setOnInsert": {"banned": False, "joined": time.time()}},
         upsert=True,
     )
+
+
+async def first_visit(uid):
+    """True only the first time ever that this user is seen (saved in MongoDB)."""
+    before = await users.find_one_and_update(
+        {"_id": uid},
+        {
+            "$set": {"welcomed": True},
+            "$setOnInsert": {"banned": False, "joined": time.time()},
+        },
+        upsert=True,
+        return_document=ReturnDocument.BEFORE,
+    )
+    return not (before and before.get("welcomed"))
 
 
 async def is_banned(uid):

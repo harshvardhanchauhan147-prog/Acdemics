@@ -2,6 +2,7 @@ import asyncio
 import logging
 
 from pyrogram import Client, idle
+from pyrogram.enums import ParseMode
 from pyrogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
 
 import config
@@ -13,12 +14,12 @@ log = logging.getLogger("main")
 
 PUBLIC_COMMANDS = [
     BotCommand("start", "Start the bot"),
-    BotCommand("genlink", "Create a shareable link"),
-    BotCommand("mylinks", "View my links"),
-    BotCommand("dellink", "Delete a link"),
 ]
 
 OWNER_COMMANDS = PUBLIC_COMMANDS + [
+    BotCommand("genlink", "Create a shareable link"),
+    BotCommand("mylinks", "View my links"),
+    BotCommand("dellink", "Delete a link"),
     BotCommand("download", "Save a post from a restricted channel"),
     BotCommand("ban", "Ban a user"),
     BotCommand("unban", "Unban a user"),
@@ -45,6 +46,7 @@ async def main():
         api_hash=config.API_HASH,
         bot_token=config.BOT_TOKEN,
         in_memory=True,
+        parse_mode=ParseMode.HTML,
     )
     user = Client(
         "user",
@@ -52,6 +54,7 @@ async def main():
         api_hash=config.API_HASH,
         session_string=config.SESSION_STRING,
         in_memory=True,
+        parse_mode=ParseMode.HTML,
     )
     handlers.register(bot, user)
 

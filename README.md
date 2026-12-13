@@ -1,11 +1,13 @@
-# Telegram File Store Bot
+# Study Material Bot
 
-Turn files, media and messages into a single shareable deep link.
+A Telegram bot that delivers study material (notes, PDFs, resources) through private deep links.
 
-- `/genlink` - anyone can send files/media and get one link (max 100 items)
-- Opening a link delivers the items with a 2-second gap to avoid flood limits
-- `/mylinks`, `/dellink CODE` - manage your own links
-- Owner only: `/download LINK`, `/ban`, `/unban`, `/stats`
+## How it works
+- **Everyone:** `/start` shows a welcome message. Opening a link also shows the welcome
+  message and then sends every file in that link (2-second gap between messages).
+- **Owner only:** `/genlink`, `/mylinks`, `/dellink CODE`, `/download LINK`, `/ban`, `/unban`, `/stats`.
+
+Premium emoji are configured in `emojis.py`. They render when the bot owner has Telegram Premium.
 
 ## Setup
 1. Get `API_ID` and `API_HASH` from my.telegram.org and a `BOT_TOKEN` from @BotFather.
