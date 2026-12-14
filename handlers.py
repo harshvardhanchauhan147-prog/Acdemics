@@ -40,6 +40,17 @@ GEN = {}             # owner's active /genlink session
 DL_WAIT = set()      # owner ran /download and we are waiting for the link
 
 LINK_RE = re.compile(r"t\.me/(c/)?([A-Za-z0-9_]+)((?:/\d+)+)")
+# Bot deep links: t.me/SomeBot?start=PAYLOAD (or tg://resolve?domain=SomeBot&start=PAYLOAD)
+BOT_LINK_RE = re.compile(
+    r"(?:t\.me/|tg://resolve\?domain=)([A-Za-z][A-Za-z0-9_]{3,})[?&]start=([A-Za-z0-9_\-]+)",
+    re.I,
+)
+DOWNLOADABLE = {"document", "video", "audio", "voice", "photo", "animation", "video_note", "sticker"}
+POLL = 2             # seconds between checks for new messages from the bot
+FIRST_WAIT = 20      # how long to wait for the bot's first reply
+IDLE = 8             # stop when the bot has been quiet for this long
+MAX_MESSAGES = 300   # safety cap on how many bot messages one download will read
+BOT_DL_RUNNING = False
 
 
 # ---------------------------------------------------- /start (public)
@@ -261,10 +272,16 @@ async def download_cmd(client, m):
     if len(m.command) > 1:
         return await run_download(client, m, m.command[1])
     DL_WAIT.add(m.from_user.id)
-    await m.reply_text(f"{em('folder_open')} Send me the post link (a t.me/... link).")
+    await m.reply_text(
+        f"{em('folder_open')} <b>Send me a link</b>\n\n"
+        "A post link from a channel, or a bot link like t.me/BotName?start=..."
+    )
 
 
 async def run_download(client, m, text):
+    bot_link = BOT_LINK_RE.search(text)
+    if bot_link:
+        return await run_bot_download(client, m, bot_link.group(1), bot_link.group(2))
     mt = LINK_RE.search(text)
     if not mt:
         return await m.reply_text(
@@ -287,6 +304,90 @@ async def run_download(client, m, text):
         await status.edit_text(f"{em('warn')} Failed: {html.escape(str(exc))}")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+async def run_bot_download(client, m, username, payload):
+    """Opens a bot link with the userbot and saves every file the bot sends."""
+    global BOT_DL_RUNNING
+    if BOT_DL_RUNNING:
+        return await m.reply_text(
+            f"{em('clock')} Another bot download is still running. Please wait for it to finish."
+        )
+    BOT_DL_RUNNING = True
+    status = await m.reply_text(
+        f"{em('clock')} <b>Opening the bot...</b>\n\nStarting @{html.escape(username)} with your link."
+    )
+    saved = failed = 0
+    texts, asked_for_button, seen = [], False, set()
+    try:
+        sent = await safe(USER.send_message, username, f"/start {payload}")
+        base_id = sent.id
+        started = last_activity = time.time()
+        while True:
+            await asyncio.sleep(POLL)
+            new = []
+            async for msg in USER.get_chat_history(username, limit=50):
+                if msg.id <= base_id:
+                    break
+                if not msg.outgoing and msg.id not in seen:
+                    new.append(msg)
+            for msg in sorted(new, key=lambda x: x.id):
+                seen.add(msg.id)
+                if msg.media and msg.media.value in DOWNLOADABLE:
+                    folder = os.path.join(config.DOWNLOAD_DIR, uuid.uuid4().hex) + os.sep
+                    try:
+                        await send_to_target(msg, folder)
+                        saved += 1
+                    except Exception as exc:
+                        failed += 1
+                        log.warning("bot file failed: %s", exc)
+                    finally:
+                        shutil.rmtree(folder, ignore_errors=True)
+                    try:
+                        await status.edit_text(
+                            f"{em('clock')} <b>Downloading files</b>\n\n"
+                            f"{saved} file{s(saved)} saved so far"
+                        )
+                    except Exception:
+                        pass
+                else:
+                    if msg.text:
+                        texts.append(msg.text)
+                    if msg.reply_markup:
+                        asked_for_button = True
+                # Restart the quiet-timer only after this file has fully finished,
+                # so a long download never makes us stop early.
+                last_activity = time.time()
+            now = time.time()
+            if seen and now - last_activity > IDLE:
+                break
+            if not seen and now - started > FIRST_WAIT:
+                break
+            if len(seen) >= MAX_MESSAGES:
+                break
+
+        if saved:
+            text = (
+                f"{em('heartcheck')} <b>Done</b>\n\n"
+                f"{saved} file{s(saved)} saved to your Saved Messages."
+            )
+            if failed:
+                text += f"\n\n{failed} file{s(failed)} could not be downloaded."
+        else:
+            text = f"{em('warn')} <b>No files received</b>\n\n"
+            if texts:
+                said = html.escape(texts[0][:300])
+                text += f"The bot replied:\n<i>{said}</i>"
+            else:
+                text += "The bot did not send anything. Check the link and try again."
+            if asked_for_button:
+                text += "\n\nIt is asking for a button tap, so please open this link manually once."
+        await status.edit_text(text)
+    except Exception as exc:
+        log.exception("bot download failed")
+        await status.edit_text(f"{em('warn')} Failed: {html.escape(str(exc))}")
+    finally:
+        BOT_DL_RUNNING = False
 
 
 async def send_to_target(src, folder):

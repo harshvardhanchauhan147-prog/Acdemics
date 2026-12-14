@@ -11,7 +11,7 @@ A Telegram bot for JEE, NEET and Class 12 study material, with force join and a 
   and the owner receives them with user ID, username and a clickable name.
 
 ## What the owner can do
-- `/genlink`, `/mylinks`, `/dellink CODE`, `/download LINK`, `/ban`, `/unban`, `/stats`, `/users`, `/broadcast`
+- `/genlink`, `/mylinks`, `/dellink CODE`, `/download LINK` (channel post link, or a bot link like `t.me/SomeBot?start=...` which the userbot opens and saves the files), `/ban`, `/unban`, `/stats`, `/users`, `/tickets`, `/broadcast`
 - Reply to any ticket message to answer that exact message (no forwarding). Under the
   confirmation there is a **Close Ticket** button. A raised ticket is one-way: the student's
   later messages are not forwarded to the owner. To send something new, the student raises a

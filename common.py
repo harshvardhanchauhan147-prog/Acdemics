@@ -41,6 +41,18 @@ def s(n):
     return "" if n == 1 else "s"
 
 
+def ago(ts):
+    """Short 'time ago' text, for example '5 min ago'."""
+    secs = max(0, int(time.time() - ts))
+    if secs < 60:
+        return "just now"
+    if secs < 3600:
+        return f"{secs // 60} min ago"
+    if secs < 86400:
+        return f"{secs // 3600} h ago"
+    return f"{secs // 86400} d ago"
+
+
 def full_name(user):
     name = f"{user.first_name or ''} {user.last_name or ''}".strip()
     return (name or "User")[:64]
@@ -200,11 +212,11 @@ async def send_buttons(client, chat_id, text, rows=None, reply_to=None):
         return msg.id
 
 
-async def send_names(client, chat_id, build, rows=None):
+async def send_names(client, chat_id, build, rows=None, reply_to=None):
     """Sends text with clickable names (plain names if Telegram refuses the links)."""
 
     async def send(text):
-        return await send_buttons(client, chat_id, text, rows)
+        return await send_buttons(client, chat_id, text, rows, reply_to=reply_to)
 
     return await send_with_names(send, build)
 
@@ -232,10 +244,12 @@ def welcome_text(first_name, owner):
             "/ban USER_ID - Ban a user\n"
             "/unban USER_ID - Unban a user\n"
             "/stats - Users, links and files count\n\n"
+            "<b>Support</b>\n"
+            "/tickets - View open tickets\n\n"
             "<b>Tools</b>\n"
-            "/download LINK - Save a post from a restricted channel\n"
+            "/download LINK - Save a post from a restricted channel, or the files from a bot link\n"
             "/broadcast - Send a message to every user\n\n"
-            "Support tickets arrive here. Reply to any ticket message to answer the student.\n\n"
+            "New tickets arrive here. Reply to any ticket message to answer the student.\n\n"
             "In groups (admins): /bots and /cleanzombie"
         )
     return text

@@ -30,11 +30,12 @@ OWNER_COMMANDS = PUBLIC_COMMANDS + [
     BotCommand("genlink", "Create a shareable link"),
     BotCommand("mylinks", "View my links"),
     BotCommand("dellink", "Delete a link"),
-    BotCommand("download", "Save a post from a restricted channel"),
+    BotCommand("download", "Save a channel post or bot-link files"),
     BotCommand("ban", "Ban a user"),
     BotCommand("unban", "Unban a user"),
     BotCommand("stats", "Users, links and files count"),
     BotCommand("users", "Latest users"),
+    BotCommand("tickets", "View open support tickets"),
     BotCommand("broadcast", "Send a message to every user"),
 ]
 

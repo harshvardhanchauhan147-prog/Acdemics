@@ -221,3 +221,17 @@ async def recipients():
         if uid > 0 and uid != config.OWNER_ID:
             ids.append(uid)
     return ids
+
+
+async def open_tickets(limit=15):
+    cursor = tickets.find({"status": "open"}).sort("created", -1).limit(limit)
+    return await cursor.to_list(length=limit)
+
+
+async def count_open_tickets():
+    return await tickets.count_documents({"status": "open"})
+
+
+async def ticket_msg_count(tid):
+    """Number of student messages stored for a ticket."""
+    return await tmap.count_documents({"ticket": tid, "umid": {"$ne": None}})

@@ -11,6 +11,7 @@ from pyrogram.handlers import CallbackQueryHandler, MessageHandler
 import config
 import db
 from common import (
+    ago,
     full_name,
     is_owner,
     mention,
@@ -276,6 +277,70 @@ async def tk_close(client, q):
         log.warning("could not notify student about closed ticket: %s", exc)
 
 
+# ------------------------------------------------ owner: /tickets list
+MAX_LISTED = 15
+MAX_BUTTONS = 10
+
+
+async def tickets_cmd(client, m):
+    total = await db.count_open_tickets()
+    if total == 0:
+        return await m.reply_text(
+            f"{em('bell')} <b>No open tickets</b>\n\nYou are all caught up."
+        )
+    items = await db.open_tickets(MAX_LISTED)
+    counts = {d["_id"]: await db.ticket_msg_count(d["_id"]) for d in items}
+
+    def build(linked):
+        blocks = []
+        for d in items:
+            n = counts[d["_id"]]
+            blocks.append(
+                f"<b>#{d['_id']}</b>  {mention(d['uid'], d.get('name') or 'User', linked)}\n"
+                f"{ago(d['created'])}  |  {n} message{s(n)}"
+            )
+        text = f"{em('star')} <b>Open tickets</b> ({total})\n\n" + "\n\n".join(blocks)
+        if total > len(items):
+            text += f"\n\n+ {total - len(items)} older open ticket{s(total - len(items))}"
+        text += "\n\n<i>Tap a ticket number to jump to it.</i>"
+        return text
+
+    rows, row = [], []
+    for d in items[:MAX_BUTTONS]:
+        row.append({"text": f"#{d['_id']}", "icon": "chat", "cb": f"tk_open:{d['_id']}"})
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    await send_names(client, m.chat.id, build, rows)
+
+
+async def tk_open(client, q):
+    if not is_owner(q.from_user.id):
+        return await q.answer("Not allowed.", show_alert=True)
+    tid = int(q.data.split(":", 1)[1])
+    ticket = await db.get_ticket(tid)
+    if not ticket or ticket["status"] != "open":
+        return await q.answer("This ticket is already closed.", show_alert=True)
+    await q.answer()
+    rows = [
+        [{"text": "Close Ticket", "icon": "check", "cb": f"tk_close:{tid}", "style": "success"}]
+    ]
+    name = ticket.get("name") or "User"
+    await send_names(
+        client,
+        q.message.chat.id,
+        lambda linked: (
+            f"{em('star')} <b>Ticket #{tid}</b>\n\n"
+            f"{mention(ticket['uid'], name, linked)}\n\n"
+            "Reply to any message above to answer the student, or close the ticket below."
+        ),
+        rows,
+        reply_to=ticket.get("header"),
+    )
+
+
 def register(bot):
     priv = filters.private
     owner = filters.user(config.OWNER_ID)
@@ -284,5 +349,7 @@ def register(bot):
     add(CallbackQueryHandler(sup_raise, filters.regex("^sup_raise$")))
     add(CallbackQueryHandler(sup_cancel, filters.regex("^sup_cancel$")))
     add(CallbackQueryHandler(tk_close, filters.regex(r"^tk_close:\d+$")))
+    add(CallbackQueryHandler(tk_open, filters.regex(r"^tk_open:\d+$")))
+    add(MessageHandler(tickets_cmd, priv & owner & filters.command("tickets")))
     add(MessageHandler(ticket_reply, priv & owner & filters.create(_ticket_reply)))
     add(MessageHandler(student_msg, priv & filters.create(_student_active)), group=1)
