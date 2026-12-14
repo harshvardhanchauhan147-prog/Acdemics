@@ -15,7 +15,6 @@ counters = None
 BANNED = set()   # banned user IDs, kept in memory so checks need no database call
 SEEN = set()     # users who already got the welcome message
 NAMED = set()    # users whose name is already saved
-OPEN = {}        # user id -> {"id": ticket id, "header": owner message id}
 
 
 def init():
@@ -40,8 +39,6 @@ async def load_cache():
         {"name": {"$exists": True}, "ah": {"$exists": True}}, {"_id": 1}
     ):
         NAMED.add(doc["_id"])
-    async for doc in tickets.find({"status": "open"}):
-        OPEN[doc["uid"]] = {"id": doc["_id"], "header": doc.get("header")}
 
 
 async def add_user(uid):
@@ -210,3 +207,17 @@ async def add_map(owner_mid, tid, uid, user_mid):
 
 async def get_map(owner_mid):
     return await tmap.find_one({"_id": owner_mid})
+
+
+async def has_open_ticket(uid):
+    return await tickets.find_one({"uid": uid, "status": "open"}, {"_id": 1}) is not None
+
+
+async def recipients():
+    """IDs of everyone who started the bot (banned users and the owner excluded)."""
+    ids = []
+    async for doc in users.find({"banned": {"$ne": True}}, {"_id": 1}):
+        uid = doc["_id"]
+        if uid > 0 and uid != config.OWNER_ID:
+            ids.append(uid)
+    return ids

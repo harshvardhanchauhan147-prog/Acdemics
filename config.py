@@ -29,12 +29,12 @@ FORCE_CHANNEL = os.getenv("FORCE_CHANNEL", "@academichubX")
 FORCE_URL = os.getenv("FORCE_CHANNEL_URL") or f"https://t.me/{FORCE_CHANNEL.lstrip('@')}"
 BRAND_NAME = os.getenv("BRAND_NAME", "Academic Hub")
 
-# Welcome buttons. Until a variable is set, the button opens the main channel.
+# Welcome buttons. Set a variable to override the default link. Main Channel = force-join channel.
 LINKS = {
-    "jee": os.getenv("JEE_URL") or FORCE_URL,
-    "neet": os.getenv("NEET_URL") or FORCE_URL,
-    "class12": os.getenv("CLASS12_URL") or FORCE_URL,
-    "notes": os.getenv("NOTES_URL") or FORCE_URL,
+    "jee": os.getenv("JEE_URL") or "https://t.me/JeeAcademics",
+    "neet": os.getenv("NEET_URL") or "https://t.me/NeetAcademics",
+    "class12": os.getenv("CLASS12_URL") or "https://t.me/Academics12th",
+    "notes": os.getenv("NOTES_URL") or "https://t.me/HandwrittenNotesx",
     "main": os.getenv("MAIN_URL") or FORCE_URL,
 }
 

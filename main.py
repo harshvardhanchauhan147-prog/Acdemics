@@ -4,10 +4,18 @@ import logging
 from pyrogram import Client, idle
 from pyrogram.enums import ParseMode
 from pyrogram.errors import FloodWait
-from pyrogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
+from pyrogram.types import (
+    BotCommand,
+    BotCommandScopeAllChatAdministrators,
+    BotCommandScopeAllGroupChats,
+    BotCommandScopeChat,
+    BotCommandScopeDefault,
+)
 
 import config
 import db
+import broadcast
+import groups
 import handlers
 import tickets
 
@@ -27,11 +35,23 @@ OWNER_COMMANDS = PUBLIC_COMMANDS + [
     BotCommand("unban", "Unban a user"),
     BotCommand("stats", "Users, links and files count"),
     BotCommand("users", "Latest users"),
+    BotCommand("broadcast", "Send a message to every user"),
+]
+
+GROUP_COMMANDS = [BotCommand("start", "Start the bot")]
+
+GROUP_ADMIN_COMMANDS = GROUP_COMMANDS + [
+    BotCommand("bots", "List all bots in this group"),
+    BotCommand("cleanzombie", "Remove deleted accounts"),
 ]
 
 
 async def set_menu(bot):
     await bot.set_bot_commands(PUBLIC_COMMANDS, scope=BotCommandScopeDefault())
+    await bot.set_bot_commands(GROUP_COMMANDS, scope=BotCommandScopeAllGroupChats())
+    await bot.set_bot_commands(
+        GROUP_ADMIN_COMMANDS, scope=BotCommandScopeAllChatAdministrators()
+    )
     try:
         await bot.set_bot_commands(
             OWNER_COMMANDS, scope=BotCommandScopeChat(chat_id=config.OWNER_ID)
@@ -75,6 +95,8 @@ async def main():
 
     handlers.register(bot, user)
     tickets.register(bot)
+    groups.register(bot)
+    broadcast.register(bot)
 
     await start_bot(bot)
     try:

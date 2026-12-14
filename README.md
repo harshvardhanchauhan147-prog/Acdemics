@@ -11,10 +11,23 @@ A Telegram bot for JEE, NEET and Class 12 study material, with force join and a 
   and the owner receives them with user ID, username and a clickable name.
 
 ## What the owner can do
-- `/genlink`, `/mylinks`, `/dellink CODE`, `/download LINK`, `/ban`, `/unban`, `/stats`, `/users`
+- `/genlink`, `/mylinks`, `/dellink CODE`, `/download LINK`, `/ban`, `/unban`, `/stats`, `/users`, `/broadcast`
 - Reply to any ticket message to answer that exact message (no forwarding). Under the
-  confirmation there is a **Close Ticket** button. After closing, the student's messages are
-  ignored until they raise a new ticket.
+  confirmation there is a **Close Ticket** button. A raised ticket is one-way: the student's
+  later messages are not forwarded to the owner. To send something new, the student raises a
+  new ticket. After closing, the owner can no longer reply to that ticket.
+
+## Groups
+Add the bot to a group as an **admin** (with permission to ban users). Commands in groups:
+- `/start` - short intro with an Open Bot button (anyone)
+- `/bots` - list of all bots in the group by username (admins only)
+- `/cleanzombie` - asks for confirmation, then removes every deleted account, showing the
+  count in one message that keeps updating (admins only)
+All private-chat commands stay private.
+
+## Broadcast
+`/broadcast` (owner), send one message, confirm, and it is delivered to everyone who started
+the bot. It is copied, not forwarded, so premium emoji are kept.
 
 ## Premium emoji on buttons
 Buttons are sent through the Telegram Bot API (`botapi.py`) so they can show premium emoji

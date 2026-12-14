@@ -15,6 +15,7 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 import config
 import db
 from common import (
+    BC_WAIT,
     JOIN_TEXT,
     MEMBER_CACHE,
     full_name,
@@ -118,13 +119,14 @@ async def deliver(client, chat_id, code):
 async def genlink_cmd(client, m):
     uid = m.from_user.id
     DL_WAIT.discard(uid)
+    BC_WAIT.discard(uid)
     old = GEN.pop(uid, None)
     if old and old["task"]:
         old["task"].cancel()
     GEN[uid] = {"ids": [], "status": None, "task": None, "last": time.time()}
     await m.reply_text(
         f"{em('link2')} <b>Send me what you want to share.</b>\n\n"
-        "Files, photos, videos, stickers, text, anything works.\n"
+        "Files, photos, videos, stickers, text, anything works.\n\n"
         f"Up to {config.MAX_ITEMS} items per link.\n\n"
         "When you are done, tap <b>Create Link</b>."
     )
@@ -255,6 +257,7 @@ async def download_cmd(client, m):
             "Check the SESSION_STRING and restart the bot."
         )
     GEN.pop(m.from_user.id, None)
+    BC_WAIT.discard(m.from_user.id)
     if len(m.command) > 1:
         return await run_download(client, m, m.command[1])
     DL_WAIT.add(m.from_user.id)

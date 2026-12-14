@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 TASKS = set()          # keeps background tasks alive until they finish
 MEMBER_CACHE = {}      # user id -> time of the last positive channel check
 MEMBER_TTL = 300       # seconds
+BC_WAIT = set()        # owner ran /broadcast and we are waiting for the message
 
 
 def spawn(coro):
@@ -80,6 +81,18 @@ async def send_with_names(send, build, **kwargs):
 
 async def reply_with_names(m, build, **kwargs):
     return await send_with_names(m.reply_text, build, **kwargs)
+
+
+# ------------------------------------------------------------- group admins
+async def is_admin(client, chat_id, uid):
+    """True for group admins and for the bot owner."""
+    if is_owner(uid):
+        return True
+    try:
+        cm = await client.get_chat_member(chat_id, uid)
+    except Exception:
+        return False
+    return cm.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER)
 
 
 # ---------------------------------------------------------- force join
@@ -161,7 +174,7 @@ def _pyro_markup(rows):
     return InlineKeyboardMarkup(out)
 
 
-async def send_buttons(client, chat_id, text, rows=None):
+async def send_buttons(client, chat_id, text, rows=None, reply_to=None):
     """Sends a message (optionally with buttons that show premium emoji). Returns the message id.
 
     The Bot API also resolves clickable names reliably. If it refuses the premium
@@ -173,12 +186,16 @@ async def send_buttons(client, chat_id, text, rows=None):
     }
     if rows:
         payload["reply_markup"] = _api_markup(rows)
+    if reply_to:
+        payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
     try:
         res = await botapi.call("sendMessage", payload)
         return res["message_id"]
     except Exception as exc:
         log.warning("Bot API send failed, falling back to normal sending: %s", exc)
         kwargs = {"reply_markup": _pyro_markup(rows)} if rows else {}
+        if reply_to:
+            kwargs["reply_to_message_id"] = reply_to
         msg = await client.send_message(chat_id, text, **kwargs)
         return msg.id
 
@@ -198,23 +215,28 @@ def welcome_text(first_name, owner):
         f"{em('badge')} <b>Welcome to {html.escape(config.BRAND_NAME)}, "
         f"{html.escape(first_name)}!</b>\n\n"
         "Your one-stop destination for JEE, NEET and Class 12 study material.\n\n"
-        f"{em('check')} Notes, PDFs and resources, handpicked for you\n"
+        f"{em('check')} Notes, PDFs and resources, handpicked for you\n\n"
         f"{em('plane')} Delivered instantly, right here in this chat\n\n"
         "Need a specific book or some help? Tap <b>Support</b> and tell us.\n\n"
         f"{em('bow')} <i>Pick a section below to get started.</i>"
     )
     if owner:
         text += (
-            f"\n\n{em('star')} <b>Admin panel</b>\n"
+            f"\n\n{em('star')} <b>Admin panel</b>\n\n"
+            "<b>Links</b>\n"
             "/genlink - Create a new link\n"
             "/mylinks - View your links\n"
-            "/dellink CODE - Delete a link\n"
-            "/download LINK - Save a post from a restricted channel\n"
+            "/dellink CODE - Delete a link\n\n"
+            "<b>Users</b>\n"
+            "/users - Latest users (tap a name to open the profile)\n"
             "/ban USER_ID - Ban a user\n"
             "/unban USER_ID - Unban a user\n"
-            "/stats - Users, links and files count\n"
-            "/users - Latest users (tap a name to open the profile)\n"
-            "Support tickets arrive here. Reply to any ticket message to answer the student."
+            "/stats - Users, links and files count\n\n"
+            "<b>Tools</b>\n"
+            "/download LINK - Save a post from a restricted channel\n"
+            "/broadcast - Send a message to every user\n\n"
+            "Support tickets arrive here. Reply to any ticket message to answer the student.\n\n"
+            "In groups (admins): /bots and /cleanzombie"
         )
     return text
 

@@ -30,7 +30,7 @@ SUPPORT_PROMPT = (
     f"{em('bell')} <b>Support</b>\n\n"
     "Tell us what you need, for example a particular book or study material.\n\n"
     "You can send one or more messages, including photos, files and voice notes "
-    f"(up to {config.MAX_TICKET_MESSAGES}).\n"
+    f"(up to {config.MAX_TICKET_MESSAGES}).\n\n"
     "When you are ready, tap <b>Raise Ticket</b> and our team will reply right here."
 )
 
@@ -43,13 +43,6 @@ async def sup_start(client, q):
     if is_owner(uid):
         return await q.answer("This button is for students.", show_alert=True)
     await q.answer()
-    ticket = db.OPEN.get(uid)
-    if ticket:
-        return await client.send_message(
-            uid,
-            f"{em('clock')} You already have an open ticket (#{ticket['id']}).\n"
-            "Just send your message here and our team will reply.",
-        )
     old = DRAFT.pop(uid, None)
     if old and old["task"]:
         old["task"].cancel()
@@ -119,8 +112,6 @@ async def sup_raise(client, q):
     draft = DRAFT.get(uid)
     if not draft or not draft["ids"]:
         return await q.answer("Send a message first.", show_alert=True)
-    if uid in db.OPEN:
-        return await q.answer("You already have an open ticket.", show_alert=True)
     await q.answer()
     if draft["task"]:
         draft["task"].cancel()
@@ -142,7 +133,6 @@ async def sup_raise(client, q):
         )
 
     header_id = await send_names(client, config.OWNER_ID, build)
-    db.OPEN[uid] = {"id": tid, "header": header_id}
     await db.set_header(tid, header_id)
     await db.add_map(header_id, tid, uid, None)
 
@@ -162,39 +152,39 @@ async def sup_raise(client, q):
 
     await q.message.edit_text(
         f"{em('kitty_heart')} <b>Ticket #{tid} raised</b>\n\n"
-        "Thank you! Your request has reached our team and we will reply here soon.\n"
-        "You can keep sending messages here to add more details."
+        "Thank you! Your request has reached our team and we will reply here soon.\n\n"
+        "To send something new, tap <b>Support</b> in /start and raise a new ticket."
     )
 
 
-# ------------------------------- student: messages while a ticket is open
+# ------------------------------------ student: messages outside a draft
+HINT_COOLDOWN = 600          # seconds between hints for the same student
+_last_hint = {}
+
+
 async def student_msg(client, m):
     uid = m.from_user.id
     if db.is_banned(uid):
         return
     if uid in DRAFT:
         return await add_draft(client, m)
-    ticket = db.OPEN.get(uid)
-    if ticket:
-        try:
-            copied = await safe(
-                client.copy_message,
-                config.OWNER_ID,
-                uid,
-                m.id,
-                reply_to_message_id=ticket["header"],
-            )
-            await db.add_map(copied.id, ticket["id"], uid, m.id)
-        except Exception as exc:
-            log.warning("relay failed for ticket %s: %s", ticket["id"], exc)
+    # A raised ticket is one-way: the student's later messages are not forwarded.
+    # If the ticket is still open, give a short hint (not more than once in a while).
+    now = time.time()
+    if now - _last_hint.get(uid, 0) < HINT_COOLDOWN:
+        return
+    if await db.has_open_ticket(uid):
+        _last_hint[uid] = now
+        await m.reply_text(
+            f"{em('bell')} Your ticket is with our team and replies will appear here.\n\n"
+            "To send something new, tap <b>Support</b> in /start and raise a new ticket."
+        )
 
 
 async def _student_active(_, __, m):
     if not m.from_user or m.service or is_owner(m.from_user.id):
         return False
-    if m.text and m.text.startswith("/"):
-        return False
-    return m.from_user.id in DRAFT or m.from_user.id in db.OPEN
+    return not (m.text and m.text.startswith("/"))
 
 
 # ----------------------------------------------- owner: reply to a student
@@ -270,7 +260,6 @@ async def tk_close(client, q):
             pass
         return
     await db.close_ticket(tid)
-    db.OPEN.pop(ticket["uid"], None)
     await q.answer("Ticket closed.")
     await q.message.edit_text(
         f"{em('cross')} <b>Ticket #{tid} closed.</b>\n"

@@ -13,6 +13,17 @@ import config
 log = logging.getLogger(__name__)
 
 _session = None
+
+
+class BotApiError(RuntimeError):
+    """Error returned by the Bot API (retry_after is set when Telegram asks us to slow down)."""
+
+    def __init__(self, description, code=None, retry_after=None):
+        super().__init__(description)
+        self.code = code
+        self.retry_after = retry_after
+
+
 _EMOJI_TAG = re.compile(r'<emoji id="(\d+)">(.*?)</emoji>', re.S)
 
 
@@ -29,5 +40,9 @@ async def call(method, payload):
     async with _session.post(url, json=payload) as resp:
         data = await resp.json()
     if not data.get("ok"):
-        raise RuntimeError(data.get("description", "Bot API error"))
+        raise BotApiError(
+            data.get("description", "Bot API error"),
+            data.get("error_code"),
+            (data.get("parameters") or {}).get("retry_after"),
+        )
     return data["result"]
