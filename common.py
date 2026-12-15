@@ -212,6 +212,33 @@ async def send_buttons(client, chat_id, text, rows=None, reply_to=None):
         return msg.id
 
 
+async def send_linked(client, chat_id, uids, build, rows=None, reply_to=None):
+    """Sends text with clickable names straight through the bot's own connection.
+
+    Names are only linked for users whose access hash the bot knows (saved in the
+    database and restored at startup). Everyone else is shown as plain text, so one
+    unknown user never breaks the whole message. Returns the message id.
+    build(ok) gets the set of user ids that can be linked."""
+    ok = set()
+    for uid in set(uids):
+        try:
+            await client.storage.get_peer_by_id(uid)      # local lookup, no network call
+            ok.add(uid)
+        except Exception:
+            pass
+    kwargs = {}
+    if rows:
+        kwargs["reply_markup"] = _pyro_markup(rows)
+    if reply_to:
+        kwargs["reply_to_message_id"] = reply_to
+    try:
+        msg = await client.send_message(chat_id, build(ok), **kwargs)
+    except Exception as exc:
+        log.warning("clickable names failed, sending plain names: %s", exc)
+        msg = await client.send_message(chat_id, build(set()), **kwargs)
+    return msg.id
+
+
 async def send_names(client, chat_id, build, rows=None, reply_to=None):
     """Sends text with clickable names (plain names if Telegram refuses the links)."""
 

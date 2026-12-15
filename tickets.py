@@ -13,13 +13,13 @@ import db
 from common import (
     ago,
     full_name,
+    get_hash,
     is_owner,
     mention,
     s,
     safe,
     send_buttons,
-    send_names,
-    send_with_names,
+    send_linked,
 )
 from emojis import em
 
@@ -119,21 +119,25 @@ async def sup_raise(client, q):
     DRAFT.pop(uid, None)
 
     name = full_name(user)
+    if uid not in db.NAMED:
+        ah = await get_hash(client, uid)
+        if ah is not None:
+            await db.save_name(uid, name, ah)
     tid = await db.create_ticket(uid, name)
     username = f"@{html.escape(user.username)}" if user.username else "none"
     count = len(draft["ids"])
 
-    def build(linked):
+    def build(ok):
         return (
             f"{em('star')} <b>New ticket #{tid}</b>\n\n"
-            f"From: {mention(uid, name, linked)}\n"
+            f"From: {mention(uid, name, uid in ok)}\n"
             f"User ID: <code>{uid}</code>\n"
             f"Username: {username}\n"
             f"Messages: {count}\n\n"
             "<i>Reply to any message below to answer the student.</i>"
         )
 
-    header_id = await send_names(client, config.OWNER_ID, build)
+    header_id = await send_linked(client, config.OWNER_ID, [uid], build)
     await db.set_header(tid, header_id)
     await db.add_map(header_id, tid, uid, None)
 
@@ -236,15 +240,15 @@ async def ticket_reply(client, m):
         ]
     ]
 
-    async def send(text):
-        return await send_buttons(client, m.chat.id, text, rows)
-
-    await send_with_names(
-        send,
-        lambda linked: (
-            f"{em('heartcheck')} Reply delivered to {mention(uid, name, linked)}\n"
+    await send_linked(
+        client,
+        m.chat.id,
+        [uid],
+        lambda ok: (
+            f"{em('heartcheck')} Reply delivered to {mention(uid, name, uid in ok)}\n"
             f"Ticket #{ticket['_id']}"
         ),
+        rows,
     )
 
 
@@ -291,12 +295,12 @@ async def tickets_cmd(client, m):
     items = await db.open_tickets(MAX_LISTED)
     counts = {d["_id"]: await db.ticket_msg_count(d["_id"]) for d in items}
 
-    def build(linked):
+    def build(ok):
         blocks = []
         for d in items:
             n = counts[d["_id"]]
             blocks.append(
-                f"<b>#{d['_id']}</b>  {mention(d['uid'], d.get('name') or 'User', linked)}\n"
+                f"<b>#{d['_id']}</b>  {mention(d['uid'], d.get('name') or 'User', d['uid'] in ok)}\n"
                 f"{ago(d['created'])}  |  {n} message{s(n)}"
             )
         text = f"{em('star')} <b>Open tickets</b> ({total})\n\n" + "\n\n".join(blocks)
@@ -313,7 +317,7 @@ async def tickets_cmd(client, m):
             row = []
     if row:
         rows.append(row)
-    await send_names(client, m.chat.id, build, rows)
+    await send_linked(client, m.chat.id, [d["uid"] for d in items], build, rows)
 
 
 async def tk_open(client, q):
@@ -328,12 +332,13 @@ async def tk_open(client, q):
         [{"text": "Close Ticket", "icon": "check", "cb": f"tk_close:{tid}", "style": "success"}]
     ]
     name = ticket.get("name") or "User"
-    await send_names(
+    await send_linked(
         client,
         q.message.chat.id,
-        lambda linked: (
+        [ticket["uid"]],
+        lambda ok: (
             f"{em('star')} <b>Ticket #{tid}</b>\n\n"
-            f"{mention(ticket['uid'], name, linked)}\n\n"
+            f"{mention(ticket['uid'], name, ticket['uid'] in ok)}\n\n"
             "Reply to any message above to answer the student, or close the ticket below."
         ),
         rows,

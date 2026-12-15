@@ -27,7 +27,7 @@ from common import (
     s,
     safe,
     send_buttons,
-    send_names,
+    send_linked,
     send_welcome,
     spawn,
 )
@@ -51,6 +51,21 @@ FIRST_WAIT = 20      # how long to wait for the bot's first reply
 IDLE = 8             # stop when the bot has been quiet for this long
 MAX_MESSAGES = 300   # safety cap on how many bot messages one download will read
 BOT_DL_RUNNING = False
+
+
+# ------------------------------------------- remember users who interact
+async def track_user(client, update):
+    """Saves name and access hash the first time we see a user, so their name can be
+    clickable later. Runs next to the normal handlers and never blocks them."""
+    user = update.from_user
+    if not user or user.is_bot:
+        return
+    uid = user.id
+    if uid in db.NAMED or db.is_banned(uid):
+        return
+    ah = await get_hash(client, uid)
+    if ah is not None:
+        spawn(db.save_name(uid, full_name(user), ah))
 
 
 # ---------------------------------------------------- /start (public)
@@ -110,6 +125,7 @@ async def deliver(client, chat_id, code):
     await client.send_message(
         chat_id, f"{em('folder')} Sending your files ({total} item{s(total)})..."
     )
+    failed, first_error = 0, None
     for mid in doc["ids"]:
         try:
             await safe(
@@ -122,8 +138,26 @@ async def deliver(client, chat_id, code):
         except (UserIsBlocked, InputUserDeactivated):
             return
         except Exception as exc:
+            failed += 1
+            first_error = first_error or exc
             log.warning("copy failed %s: %s", mid, exc)
         await asyncio.sleep(config.SEND_DELAY)
+
+    if failed:
+        if is_owner(chat_id):
+            reason = html.escape(str(first_error)[:300])
+            text = (
+                f"{em('warn')} <b>{failed} of {total} item{s(total)} could not be sent</b>\n\n"
+                f"Reason: {reason}\n\n"
+                "Check that the bot is an admin of the storage group and that the stored "
+                "message still exists."
+            )
+        else:
+            text = (
+                f"{em('warn')} Some files could not be sent right now.\n\n"
+                "Please try again later or contact support."
+            )
+        await client.send_message(chat_id, text)
 
 
 # ------------------------------------------------ /genlink (owner only)
@@ -441,10 +475,11 @@ async def ban_cmd(client, m):
     uid = int(m.command[1])
     await db.set_ban(uid, True)
     name = await db.get_name(uid) or "User"
-    await send_names(
+    await send_linked(
         client,
         m.chat.id,
-        lambda linked: f"{em('ban')} Banned: {mention(uid, name, linked)} (<code>{uid}</code>)",
+        [uid],
+        lambda ok: f"{em('ban')} Banned: {mention(uid, name, uid in ok)} (<code>{uid}</code>)",
     )
 
 
@@ -454,10 +489,11 @@ async def unban_cmd(client, m):
     uid = int(m.command[1])
     await db.set_ban(uid, False)
     name = await db.get_name(uid) or "User"
-    await send_names(
+    await send_linked(
         client,
         m.chat.id,
-        lambda linked: f"{em('check')} Unbanned: {mention(uid, name, linked)} (<code>{uid}</code>)",
+        [uid],
+        lambda ok: f"{em('check')} Unbanned: {mention(uid, name, uid in ok)} (<code>{uid}</code>)",
     )
 
 
@@ -466,17 +502,17 @@ async def users_cmd(client, m):
     if not items:
         return await m.reply_text(f"{em('bell')} No users yet.")
 
-    def build(linked):
+    def build(ok):
         lines = []
         for i, doc in enumerate(items, 1):
             tag = " (banned)" if doc.get("banned") else ""
             lines.append(
-                f"{i}. {mention(doc['_id'], doc.get('name') or 'User', linked)} - "
+                f"{i}. {mention(doc['_id'], doc.get('name') or 'User', doc['_id'] in ok)} - "
                 f"<code>{doc['_id']}</code>{tag}"
             )
         return f"{em('folder_open')} <b>Latest users</b>\n\n" + "\n".join(lines)
 
-    await send_names(client, m.chat.id, build)
+    await send_linked(client, m.chat.id, [d["_id"] for d in items], build)
 
 
 async def stats_cmd(client, m):
@@ -495,6 +531,8 @@ def register(bot, user):
 
     add = bot.add_handler
     # public
+    add(MessageHandler(track_user, priv), group=-1)
+    add(CallbackQueryHandler(track_user), group=-1)
     add(MessageHandler(start_cmd, filters.command("start") & priv))
     add(CallbackQueryHandler(joined_cb, filters.regex(r"^joined(:.+)?$")))
     # everything below is owner only
