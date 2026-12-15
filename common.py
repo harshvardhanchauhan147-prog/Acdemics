@@ -257,18 +257,19 @@ def welcome_text(first_name, owner):
 
 def welcome_rows():
     links = config.LINKS
+    # Blue and green in a checkerboard pattern (Telegram only allows blue, green and red).
     return [
         [
-            {"text": "JEE", "icon": "bolt", "url": links["jee"]},
-            {"text": "NEET", "icon": "heart", "url": links["neet"]},
+            {"text": "JEE", "icon": "bolt", "url": links["jee"], "style": "primary"},
+            {"text": "NEET", "icon": "heart", "url": links["neet"], "style": "success"},
         ],
         [
-            {"text": "Class 12", "icon": "star_o", "url": links["class12"]},
-            {"text": "Handwritten Notes", "icon": "pencil", "url": links["notes"]},
+            {"text": "Class 12", "icon": "star_o", "url": links["class12"], "style": "success"},
+            {"text": "Handwritten Notes", "icon": "pencil", "url": links["notes"], "style": "primary"},
         ],
         [
             {"text": "Support", "icon": "chat", "cb": "sup_start", "style": "primary"},
-            {"text": "Main Channel", "icon": "tg", "url": links["main"]},
+            {"text": "Main Channel", "icon": "tg", "url": links["main"], "style": "success"},
         ],
     ]
 
